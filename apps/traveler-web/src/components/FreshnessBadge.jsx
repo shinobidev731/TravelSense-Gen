@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 
-export function FreshnessBadge({ label = 'Updated 10 min ago' }) {
+export function FreshnessBadge({ label = 'Live sync' }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-[#0F7855]">
       <RefreshCw className="w-3 h-3" aria-hidden="true" />

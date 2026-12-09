@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { getCorridorProfile } from '../data/mockData';
+import { useLiveCorridor } from '../hooks/useLiveCorridor';
 import { CorridorMap } from '../components/CorridorMap';
 import { StatusBadge } from '../components/FreshnessBadge';
 import { Modal } from '../components/Modal';
@@ -37,6 +37,7 @@ export function TripDetailPage() {
   const [shareOpen, setShareOpen] = useState(false);
 
   const trip = trips.find((t) => t.id === id);
+  const { corridor } = useLiveCorridor(trip?.origin, trip?.destination);
 
   if (!trip) {
     return (
@@ -54,7 +55,6 @@ export function TripDetailPage() {
     );
   }
 
-  const corridor = getCorridorProfile(trip.origin, trip.destination);
   const linkedBooking = bookings.find(
     (b) => b.id === trip.bookingId && b.status === 'Confirmed'
   );

@@ -1,10 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   Bookmark,
   MapPin,
-  Clock,
-  Star,
   ArrowLeft,
   Plus,
   ShieldCheck,
@@ -20,7 +18,7 @@ import {
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { EXPLORE_PLACES, NIGERIAN_CITIES } from '../data/mockData';
+import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
 
 const API_BASE = 'http://localhost:4000';
 
@@ -81,33 +79,8 @@ export function ExplorePage() {
     return () => clearTimeout(t);
   }, [category, city, activeQuery, fetchRealPlaces]);
 
-  const curatedTouristCenters = useMemo(() => {
-    if (category !== 'All' && category !== 'Tourist Centers') return [];
-    return EXPLORE_PLACES.map((p) => ({
-      ...p,
-      category: 'Tourist Centers',
-      address: `${p.city}, ${p.state} · ${p.distanceFromLagos}`,
-      source: 'Curated Guide',
-    })).filter((p) => {
-      const q = activeQuery.trim().toLowerCase();
-      const matchesCity =
-        city === 'All Nigeria' ||
-        p.city.toLowerCase().includes(city.toLowerCase()) ||
-        p.state.toLowerCase().includes(city.toLowerCase());
-      const matchesQuery =
-        !q ||
-        p.name.toLowerCase().includes(q) ||
-        p.city.toLowerCase().includes(q) ||
-        p.summary.toLowerCase().includes(q);
-      return (q ? matchesQuery : matchesCity || category === 'Tourist Centers') && matchesQuery;
-    });
-  }, [category, city, activeQuery]);
-
-  const combinedPlaces = useMemo(() => {
-    const seen = new Set(curatedTouristCenters.map((p) => p.name.toLowerCase()));
-    const filteredLive = livePlaces.filter((lp) => !seen.has((lp.name || '').toLowerCase()));
-    return [...curatedTouristCenters, ...filteredLive];
-  }, [curatedTouristCenters, livePlaces]);
+  const curatedPlacesRemoved = true;
+  void curatedPlacesRemoved;
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -119,14 +92,14 @@ export function ExplorePage() {
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-extrabold text-[#0C1A3A]">Explore Real Locations Across Nigeria</h2>
+            <h2 className="text-2xl font-extrabold text-[#0C1A3A]">Explore Locations Across Nigeria</h2>
             <p className="text-sm text-[#4B5B7C]">
-              Live OpenStreetMap &amp; verified Nigerian guides across Restaurants, Hotels, Gas Stations, Tourist Centers, and Landmarks.
+              Search real destinations across Restaurants, Hotels, Gas Stations, Tourist Centers, and Landmarks.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-[#0F7855] shrink-0">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {loading ? 'Querying live OpenStreetMap...' : `${combinedPlaces.length} Real Locations`}
+            {loading ? 'Searching places...' : `${livePlaces.length} Locations`}
           </span>
         </div>
 
@@ -197,12 +170,12 @@ export function ExplorePage() {
 
         {fetchError && (
           <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-semibold text-[#8A4E05]">
-            Live OpenStreetMap note: {fetchError}. Showing available verified locations.
+            {fetchError}. Try selecting another city or category tab.
           </div>
         )}
 
         {/* Loading Skeleton */}
-        {loading && combinedPlaces.length === 0 ? (
+        {loading && livePlaces.length === 0 ? (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {[1, 2, 3, 4, 5, 6].map((n) => (
               <div key={n} className="rounded-2xl bg-white border border-[#DDE4F0] h-72 animate-pulse p-5 space-y-4">
@@ -212,16 +185,16 @@ export function ExplorePage() {
               </div>
             ))}
           </div>
-        ) : combinedPlaces.length === 0 ? (
+        ) : livePlaces.length === 0 ? (
           <div className="rounded-3xl bg-white border border-[#DDE4F0] p-12 text-center space-y-2">
-            <p className="text-base font-extrabold text-[#0C1A3A]">No real places matched that search</p>
+            <p className="text-base font-extrabold text-[#0C1A3A]">No locations matched that search</p>
             <p className="text-xs text-[#4B5B7C]">
               Try searching another Nigerian city or switching category tabs (Restaurants, Hotels, Gas Stations, Landmarks).
             </p>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {combinedPlaces.map((place) => {
+            {livePlaces.map((place) => {
               const saved = savedPlaceIds.includes(place.id);
               const meta = CATEGORY_STYLE[place.category] || CATEGORY_STYLE['Other Locations'];
               const CatIcon = meta.icon;
@@ -244,12 +217,12 @@ export function ExplorePage() {
                           <div className="flex items-center justify-between">
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-bold">
                               <CatIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                              {place.osmType || place.category}
+                              {place.category}
                             </span>
                           </div>
                           <div>
                             <p className="text-[11px] uppercase tracking-wider text-white/80 font-bold">
-                              {place.source}
+                              {place.city || 'Nigeria'}
                             </p>
                             <p className="text-lg font-extrabold leading-tight line-clamp-2 mt-0.5">
                               {place.name}
@@ -266,7 +239,7 @@ export function ExplorePage() {
 
                       <button
                         type="button"
-                        onClick={() => toggleSavePlace(place.id)}
+                        onClick={() => toggleSavePlace(place)}
                         aria-label={saved ? `Unsave ${place.name}` : `Save ${place.name}`}
                         className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center shadow cursor-pointer ${
                           saved
@@ -284,48 +257,36 @@ export function ExplorePage() {
                           <MapPin className="w-3.5 h-3.5 text-[#014BAA] shrink-0" aria-hidden="true" />
                           {place.city}{place.state && place.state !== place.city ? `, ${place.state}` : ''}
                         </span>
-                        {place.rating ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-amber-600 shrink-0">
-                            <Star className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                            {place.rating}
-                          </span>
-                        ) : (
-                          <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${meta.badge}`}>
-                            {place.category}
-                          </span>
-                        )}
+                        <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${meta.badge}`}>
+                          {place.category}
+                        </span>
                       </div>
 
                       <h3 className="text-base font-extrabold text-[#0C1A3A] line-clamp-1">{place.name}</h3>
                       <p className="text-xs text-[#4B5B7C] line-clamp-2">
-                        {place.summary || place.address}
+                        {place.address || `${place.city || 'Nigeria'}`}
                       </p>
-                      {place.lat && place.lon && (
-                        <p className="text-[11px] font-mono text-[#4B5B7C]">
-                          GPS: {Number(place.lat).toFixed(4)}, {Number(place.lon).toFixed(4)}
-                        </p>
-                      )}
                     </div>
                   </div>
 
                   <div className="px-5 pb-5 pt-2 flex items-center gap-2">
-                    {place.mapUrl ? (
+                    <Link
+                      to={`/explore/${encodeURIComponent(place.id)}`}
+                      state={{ place }}
+                      className="flex-1 text-center py-2.5 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#0C1A3A] hover:bg-[#F5F7FB]"
+                    >
+                      Details
+                    </Link>
+                    {place.mapUrl && (
                       <a
                         href={place.mapUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-2.5 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#0C1A3A] hover:bg-[#F5F7FB]"
+                        aria-label={`Open ${place.name} on map`}
+                        className="p-2.5 rounded-xl border border-[#DDE4F0] text-[#0C1A3A] hover:bg-[#F5F7FB]"
                       >
-                        Map
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                       </a>
-                    ) : (
-                      <Link
-                        to={`/explore/${place.id}`}
-                        className="flex-1 text-center py-2.5 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#0C1A3A] hover:bg-[#F5F7FB]"
-                      >
-                        Details
-                      </Link>
                     )}
                     <button
                       type="button"
@@ -333,7 +294,7 @@ export function ExplorePage() {
                       className="flex-1 inline-flex items-center justify-center gap-1 py-2.5 rounded-xl bg-[#014BAA] text-white text-xs font-bold hover:bg-[#0029FF] cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                      Plan trip here
+                      Plan trip
                     </button>
                   </div>
                 </article>
@@ -348,9 +309,37 @@ export function ExplorePage() {
 
 export function ExploreDetailPage() {
   const { placeId } = useParams();
-  const { savedPlaceIds, toggleSavePlace, openPlanDrawer } = useApp();
-  const place = EXPLORE_PLACES.find((p) => p.id === placeId) || EXPLORE_PLACES[0];
+  const location = useLocation();
+  const { savedPlaces, savedPlaceIds, toggleSavePlace, openPlanDrawer } = useApp();
+
+  const decodedId = decodeURIComponent(placeId || '');
+  const place =
+    location.state?.place ||
+    savedPlaces.find((p) => p.id === decodedId || p.id === placeId) ||
+    null;
+
+  if (!place) {
+    return (
+      <TravelerShell pageTitle="Place Details">
+        <div className="max-w-2xl rounded-3xl bg-white border border-[#DDE4F0] p-10 text-center space-y-4">
+          <p className="text-base font-extrabold text-[#0C1A3A]">Select a destination from Explore</p>
+          <p className="text-xs text-[#4B5B7C]">
+            Browse verified Restaurants, Hotels, Tourist Centers, and Landmarks across Nigeria to view full details.
+          </p>
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#014BAA] text-white text-xs font-bold"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Explore
+          </Link>
+        </div>
+      </TravelerShell>
+    );
+  }
+
   const saved = savedPlaceIds.includes(place.id);
+  const meta = CATEGORY_STYLE[place.category] || CATEGORY_STYLE['Other Locations'];
 
   return (
     <TravelerShell pageTitle={place.name}>
@@ -364,41 +353,51 @@ export function ExploreDetailPage() {
         </Link>
 
         <div className="rounded-3xl bg-white border border-[#DDE4F0] overflow-hidden shadow-sm">
-          <div className="relative h-64 sm:h-80 bg-slate-200">
-            <img src={place.image} alt={place.name} className="w-full h-full object-cover" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#082052]/90 via-transparent to-transparent" />
+          <div className={`relative h-56 sm:h-72 bg-gradient-to-br ${meta.headerBg} text-white`}>
+            {place.image && (
+              <img src={place.image} alt={place.name} className="w-full h-full object-cover" />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#082052]/90 via-[#082052]/30 to-transparent" />
             <div className="absolute bottom-5 left-6 right-6 text-white flex flex-wrap items-end justify-between gap-4">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-blue-200">
-                  {place.category} · {place.state}
+                  {place.category}{place.state ? ` · ${place.state}` : ''}
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-extrabold mt-1">{place.name}</h2>
               </div>
               <button
                 type="button"
-                onClick={() => openPlanDrawer({ destination: place.city })}
+                onClick={() => openPlanDrawer({ destination: place.city || 'Lagos' })}
                 className="px-5 py-3 rounded-xl bg-white text-[#082052] text-xs font-extrabold hover:bg-blue-50 cursor-pointer"
               >
-                Plan trip to {place.city}
+                Plan trip to {place.city || 'Nigeria'}
               </button>
             </div>
           </div>
 
           <div className="p-6 sm:p-8 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap gap-3 text-xs font-semibold text-[#0C1A3A]">
-                <span className="px-3 py-1.5 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0]">
-                  <Clock className="w-3.5 h-3.5 inline mr-1 text-[#014BAA]" aria-hidden="true" />
-                  Best time: {place.bestTime}
+              <div className="flex flex-wrap gap-2.5 text-xs font-semibold text-[#0C1A3A]">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0]">
+                  <MapPin className="w-3.5 h-3.5 text-[#014BAA]" aria-hidden="true" />
+                  {place.city}{place.state ? `, ${place.state}` : ''}
                 </span>
-                <span className="px-3 py-1.5 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0]">
-                  Entry est.: {place.entryEstimate === 0 ? 'Free' : `₦${place.entryEstimate.toLocaleString()}`}
-                </span>
+                {place.mapUrl && (
+                  <a
+                    href={place.mapUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0] hover:border-[#014BAA]"
+                  >
+                    Open on Map
+                    <ExternalLink className="w-3.5 h-3.5 text-[#014BAA]" aria-hidden="true" />
+                  </a>
+                )}
               </div>
 
               <button
                 type="button"
-                onClick={() => toggleSavePlace(place.id)}
+                onClick={() => toggleSavePlace(place)}
                 className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                   saved
                     ? 'bg-[#EBF2FF] border-[#014BAA] text-[#014BAA]'
@@ -410,27 +409,17 @@ export function ExploreDetailPage() {
               </button>
             </div>
 
-            <p className="text-sm text-[#4B5B7C] leading-relaxed">{place.summary}</p>
-
-            <div>
-              <h3 className="text-sm font-extrabold text-[#0C1A3A] mb-2">Highlights</h3>
-              <div className="flex flex-wrap gap-2">
-                {place.highlights.map((h) => (
-                  <span
-                    key={h}
-                    className="px-3 py-1.5 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0] text-xs font-semibold text-[#0C1A3A]"
-                  >
-                    {h}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <p className="text-sm text-[#4B5B7C] leading-relaxed">
+              {place.address || `${place.name} located in ${place.city || 'Nigeria'}.`}
+            </p>
 
             <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-start gap-3 text-xs text-[#0F7855]">
               <ShieldCheck className="w-5 h-5 shrink-0" aria-hidden="true" />
               <div>
                 <p className="font-bold">Traveler Safety Tip</p>
-                <p className="mt-0.5 text-[#0C1A3A]">{place.safetyNote}</p>
+                <p className="mt-0.5 text-[#0C1A3A]">
+                  Plan daylight arrivals and verify corridor weather conditions in your trip planner before departure.
+                </p>
               </div>
             </div>
           </div>

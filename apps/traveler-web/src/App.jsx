@@ -19,7 +19,6 @@ import {
   TripEditPage,
   TripItineraryPage,
   TripSafetyPage,
-  TripSharePage,
   TripWeatherPage,
 } from './pages/TripSubPages';
 import { BookingPage } from './pages/BookingPage';
@@ -39,10 +38,13 @@ import {
   SecurityPage,
 } from './pages/ProfileSubPages';
 
-function RequireAuth({ children }) {
-  const { isAuthenticated } = useApp();
+function RequireVerifiedAuth({ children }) {
+  const { isAuthenticated, isVerified } = useApp();
   if (!isAuthenticated) {
     return <Navigate to="/welcome" replace />;
+  }
+  if (!isVerified) {
+    return <Navigate to="/verify" replace />;
   }
   return children;
 }
@@ -62,35 +64,34 @@ export default function App() {
           <Route path="/terms" element={<LegalPage type="terms" />} />
           <Route path="/privacy" element={<LegalPage type="privacy" />} />
 
-          <Route path="/onboarding/:step" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
-          <Route path="/home" element={<RequireAuth><HomePage /></RequireAuth>} />
-          <Route path="/trips" element={<RequireAuth><TripsPage /></RequireAuth>} />
-          <Route path="/trips/:id" element={<RequireAuth><TripDetailPage /></RequireAuth>} />
-          <Route path="/trips/:id/edit" element={<RequireAuth><TripEditPage /></RequireAuth>} />
-          <Route path="/trips/:id/weather" element={<RequireAuth><TripWeatherPage /></RequireAuth>} />
-          <Route path="/trips/:id/safety" element={<RequireAuth><TripSafetyPage /></RequireAuth>} />
-          <Route path="/trips/:id/budget" element={<RequireAuth><TripBudgetPage /></RequireAuth>} />
-          <Route path="/trips/:id/itinerary" element={<RequireAuth><TripItineraryPage /></RequireAuth>} />
-          <Route path="/trips/:id/share" element={<RequireAuth><TripSharePage /></RequireAuth>} />
+          <Route path="/onboarding/:step" element={<RequireVerifiedAuth><OnboardingPage /></RequireVerifiedAuth>} />
+          <Route path="/home" element={<RequireVerifiedAuth><HomePage /></RequireVerifiedAuth>} />
+          <Route path="/trips" element={<RequireVerifiedAuth><TripsPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id" element={<RequireVerifiedAuth><TripDetailPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id/edit" element={<RequireVerifiedAuth><TripEditPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id/weather" element={<RequireVerifiedAuth><TripWeatherPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id/safety" element={<RequireVerifiedAuth><TripSafetyPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id/budget" element={<RequireVerifiedAuth><TripBudgetPage /></RequireVerifiedAuth>} />
+          <Route path="/trips/:id/itinerary" element={<RequireVerifiedAuth><TripItineraryPage /></RequireVerifiedAuth>} />
 
-          <Route path="/booking/:id" element={<RequireAuth><BookingPage /></RequireAuth>} />
-          <Route path="/active/:id" element={<RequireAuth><ActiveTripPage /></RequireAuth>} />
-          <Route path="/review/:id" element={<RequireAuth><ReviewPage /></RequireAuth>} />
+          <Route path="/booking/:id" element={<RequireVerifiedAuth><BookingPage /></RequireVerifiedAuth>} />
+          <Route path="/active/:id" element={<RequireVerifiedAuth><ActiveTripPage /></RequireVerifiedAuth>} />
+          <Route path="/review/:id" element={<RequireVerifiedAuth><ReviewPage /></RequireVerifiedAuth>} />
 
-          <Route path="/explore" element={<RequireAuth><ExplorePage /></RequireAuth>} />
-          <Route path="/explore/:placeId" element={<RequireAuth><ExploreDetailPage /></RequireAuth>} />
-          <Route path="/alerts" element={<RequireAuth><AlertsPage /></RequireAuth>} />
+          <Route path="/explore" element={<RequireVerifiedAuth><ExplorePage /></RequireVerifiedAuth>} />
+          <Route path="/explore/:placeId" element={<RequireVerifiedAuth><ExploreDetailPage /></RequireVerifiedAuth>} />
+          <Route path="/alerts" element={<RequireVerifiedAuth><AlertsPage /></RequireVerifiedAuth>} />
 
-          <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
-          <Route path="/profile/edit" element={<RequireAuth><ProfileEditPage /></RequireAuth>} />
-          <Route path="/profile/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
-          <Route path="/profile/saved" element={<RequireAuth><SavedPlacesPage /></RequireAuth>} />
-          <Route path="/profile/contacts" element={<RequireAuth><EmergencyContactsPage /></RequireAuth>} />
-          <Route path="/profile/payments" element={<RequireAuth><PaymentMethodsPage /></RequireAuth>} />
-          <Route path="/settings/notifications" element={<RequireAuth><NotificationSettingsPage /></RequireAuth>} />
-          <Route path="/profile/security" element={<RequireAuth><SecurityPage /></RequireAuth>} />
-          <Route path="/help" element={<RequireAuth><HelpPage /></RequireAuth>} />
-          <Route path="/about" element={<RequireAuth><AboutPage /></RequireAuth>} />
+          <Route path="/profile" element={<RequireVerifiedAuth><ProfilePage /></RequireVerifiedAuth>} />
+          <Route path="/profile/edit" element={<RequireVerifiedAuth><ProfileEditPage /></RequireVerifiedAuth>} />
+          <Route path="/profile/preferences" element={<RequireVerifiedAuth><PreferencesPage /></RequireVerifiedAuth>} />
+          <Route path="/profile/saved" element={<RequireVerifiedAuth><SavedPlacesPage /></RequireVerifiedAuth>} />
+          <Route path="/profile/contacts" element={<RequireVerifiedAuth><EmergencyContactsPage /></RequireVerifiedAuth>} />
+          <Route path="/profile/payments" element={<RequireVerifiedAuth><PaymentMethodsPage /></RequireVerifiedAuth>} />
+          <Route path="/settings/notifications" element={<RequireVerifiedAuth><NotificationSettingsPage /></RequireVerifiedAuth>} />
+          <Route path="/profile/security" element={<RequireVerifiedAuth><SecurityPage /></RequireVerifiedAuth>} />
+          <Route path="/help" element={<RequireVerifiedAuth><HelpPage /></RequireVerifiedAuth>} />
+          <Route path="/about" element={<RequireVerifiedAuth><AboutPage /></RequireVerifiedAuth>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

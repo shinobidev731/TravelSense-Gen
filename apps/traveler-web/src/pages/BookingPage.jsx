@@ -127,7 +127,7 @@ export function BookingPage() {
                       No dispatched buses available yet
                     </h2>
                     <p className="text-sm text-[#4B5B7C] max-w-md mx-auto">
-                      Register an operator &amp; fleet vehicle on the Provider Portal (localhost:5174) and dispatch a bus to see live schedules here.
+                      Operators can register their fleet vehicles and dispatch active trips to publish schedules here.
                     </p>
                   </div>
                 ) : (

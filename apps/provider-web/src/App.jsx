@@ -1,7 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ProviderProvider, useProvider } from './context/ProviderContext';
 import {
-  ProviderAuthPage,
   ProviderAvailabilityPage,
   ProviderBookingsPage,
   ProviderCancellationsPage,
@@ -13,11 +12,28 @@ import {
   ProviderSettlementsPage,
   ProviderSupportPage,
 } from './pages/ProviderPages';
+import {
+  ProviderAuthPage,
+  ProviderForgotPasswordPage,
+  ProviderResetPasswordPage,
+  ProviderVerifyPage,
+} from './pages/ProviderAuthPages';
 
 function RequireProviderAuth({ children }) {
-  const { isAuthenticated } = useProvider();
+  const { isAuthenticated, isVerified } = useProvider();
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+  if (!isVerified) {
+    return <Navigate to="/verify" replace />;
+  }
+  return children;
+}
+
+function RedirectIfVerified({ children }) {
+  const { isAuthenticated, isVerified } = useProvider();
+  if (isAuthenticated && isVerified) {
+    return <Navigate to="/" replace />;
   }
   return children;
 }
@@ -27,8 +43,25 @@ export default function App() {
     <ProviderProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/login" element={<ProviderAuthPage mode="login" />} />
-          <Route path="/register" element={<ProviderAuthPage mode="register" />} />
+          <Route
+            path="/login"
+            element={
+              <RedirectIfVerified>
+                <ProviderAuthPage key="login" mode="login" />
+              </RedirectIfVerified>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <RedirectIfVerified>
+                <ProviderAuthPage key="register" mode="register" />
+              </RedirectIfVerified>
+            }
+          />
+          <Route path="/verify" element={<ProviderVerifyPage />} />
+          <Route path="/forgot" element={<ProviderForgotPasswordPage />} />
+          <Route path="/reset" element={<ProviderResetPasswordPage />} />
           <Route path="/" element={<RequireProviderAuth><ProviderOverviewPage /></RequireProviderAuth>} />
           <Route path="/schedules" element={<RequireProviderAuth><ProviderSchedulesPage /></RequireProviderAuth>} />
           <Route path="/availability" element={<RequireProviderAuth><ProviderAvailabilityPage /></RequireProviderAuth>} />

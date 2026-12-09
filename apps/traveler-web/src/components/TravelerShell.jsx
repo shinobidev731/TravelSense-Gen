@@ -44,6 +44,7 @@ export function TravelerShell({ children, pageTitle }) {
     unreadAlertsCount,
     activeTrip,
     nextUpcomingTrip,
+    lastSyncedAt,
     openPlanDrawer,
     markAlertRead,
     markAllAlertsRead,
@@ -283,7 +284,7 @@ export function TravelerShell({ children, pageTitle }) {
             {/* Right Controls */}
             <div className="flex items-center gap-2 sm:gap-3 relative">
               <div className="hidden sm:block">
-                <FreshnessBadge label="Updated 10 min ago" />
+                <FreshnessBadge label={lastSyncedAt ? `Synced · ${lastSyncedAt}` : 'Live sync'} />
               </div>
 
               {/* Emergency Help Red Trigger */}

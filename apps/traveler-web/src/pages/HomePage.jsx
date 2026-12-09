@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { EXPLORE_PLACES, NIGERIAN_CITIES } from '../data/mockData';
+import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
 import { StatusBadge } from '../components/FreshnessBadge';
+
+const API_BASE = 'http://localhost:4000';
 
 export function HomePage() {
   const {
@@ -24,9 +26,40 @@ export function HomePage() {
     activeTrip,
     nextUpcomingTrip,
     openPlanDrawer,
+    fetchLiveWeather,
   } = useApp();
   const navigate = useNavigate();
   const [quickDest, setQuickDest] = useState('');
+  const [homeWeather, setHomeWeather] = useState(null);
+  const [weekendPicks, setWeekendPicks] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hubCity = user?.homeCity || 'Lagos';
+    const t = setTimeout(async () => {
+      try {
+        const w = await fetchLiveWeather(hubCity);
+        if (!cancelled && w) setHomeWeather(w);
+      } catch {
+        // Keep loading fallback silently
+      }
+      try {
+        const r = await fetch(
+          `${API_BASE}/api/explore?category=Tourist%20Centers&city=${encodeURIComponent(hubCity)}`
+        );
+        const d = await r.json();
+        if (!cancelled && r.ok && Array.isArray(d.items)) {
+          setWeekendPicks(d.items.slice(0, 3));
+        }
+      } catch {
+        // Ignore transient offline errors
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [user?.homeCity, fetchLiveWeather]);
 
   const featuredTrip = activeTrip || nextUpcomingTrip;
   const unreadAlerts = alerts.filter((a) => !a.read);
@@ -50,7 +83,11 @@ export function HomePage() {
             <div className="lg:col-span-7 space-y-4">
               <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white">
                 <CloudSun className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-                <span> {user.homeCity} · 29°C Clear</span>
+                <span>
+                  {homeWeather
+                    ? `${homeWeather.city} · ${homeWeather.tempC}°C ${homeWeather.condition}`
+                    : `${user.homeCity || 'Lagos'} · Live Weather`}
+                </span>
               </div>
 
               <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white leading-tight">
@@ -287,7 +324,7 @@ export function HomePage() {
               <div className="p-3 bg-[#F5F7FB] rounded-b-2xl flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F7855]">
                   <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  FRSC daylight telemetry active
+                  {alerts.length > 0 ? 'Corridor advisories monitored' : 'Highway conditions monitored'}
                 </span>
                 <AlertTriangle className="w-4 h-4 text-[#8A4E05]" aria-hidden="true" />
               </div>
@@ -296,32 +333,37 @@ export function HomePage() {
             {/* Mini Destination Picks */}
             <div className="rounded-2xl bg-white border border-[#DDE4F0] p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-extrabold text-[#0C1A3A]">Weekend Picks</h4>
+                <h4 className="text-sm font-extrabold text-[#0C1A3A]">Nearby Attractions</h4>
                 <Link to="/explore" className="text-xs font-bold text-[#014BAA] hover:underline">
                   See all
                 </Link>
               </div>
-              <div className="space-y-2.5">
-                {EXPLORE_PLACES.slice(0, 2).map((place) => (
-                  <Link
-                    key={place.id}
-                    to={`/explore/${place.id}`}
-                    className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#F5F7FB] transition-colors"
-                  >
-                    <img
-                      src={place.image}
-                      alt={place.name}
-                      className="w-14 h-12 rounded-lg object-cover shrink-0 bg-slate-200"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#0C1A3A] truncate">{place.name}</p>
-                      <p className="text-[11px] text-[#4B5B7C] truncate">
-                        {place.city} · {place.duration}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
+              {weekendPicks.length === 0 ? (
+                <p className="text-xs text-[#4B5B7C]">
+                  Explore verified Nigerian tourist spots, restaurants, and hotels in Explore.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {weekendPicks.map((place) => (
+                    <Link
+                      key={place.id}
+                      to={`/explore/${encodeURIComponent(place.id)}`}
+                      state={{ place }}
+                      className="flex items-center gap-3 p-2 rounded-xl hover:bg-[#F5F7FB] transition-colors"
+                    >
+                      <div className="w-12 h-11 rounded-lg bg-[#EBF2FF] text-[#014BAA] flex items-center justify-center shrink-0">
+                        <Compass className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#0C1A3A] truncate">{place.name}</p>
+                        <p className="text-[11px] text-[#4B5B7C] truncate">
+                          {place.city} · {place.category}
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

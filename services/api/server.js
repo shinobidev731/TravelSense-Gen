@@ -6,13 +6,80 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(__dirname, 'db.json');
+const OUTBOX_PATH = path.join(__dirname, 'verification-outbox.txt');
+const ENV_PATH = path.join(__dirname, '.env');
 const PORT = Number(process.env.PORT || 4000);
+
+function getMailConfig() {
+  const fileVars = {};
+  try {
+    if (fs.existsSync(ENV_PATH)) {
+      const lines = fs.readFileSync(ENV_PATH, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx === -1) continue;
+        const key = trimmed.slice(0, eqIdx).trim();
+        let val = trimmed.slice(eqIdx + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        fileVars[key] = val;
+      }
+    }
+  } catch {
+    // Ignore malformed .env reads
+  }
+  return {
+    apiKey: process.env.BREVO_API_KEY || fileVars.BREVO_API_KEY || '',
+    senderEmail: process.env.BREVO_SENDER_EMAIL || fileVars.BREVO_SENDER_EMAIL || '',
+    senderName: process.env.BREVO_SENDER_NAME || fileVars.BREVO_SENDER_NAME || 'TravelSense',
+  };
+}
+const TOKEN_SECRET =
+  process.env.TRAVELSENSE_SECRET ||
+  crypto.createHash('sha256').update(__dirname + 'ts-auth-v2').digest('hex');
 
 const DEFAULT_FLAGS = {
   liveWeatherTelemetry: true,
   communityHazardReports: true,
   instantTicketQR: true,
   smsEmergencyFallback: false,
+};
+
+const CITY_COORDS = {
+  Lagos: { lat: 6.5244, lon: 3.3792, state: 'Lagos' },
+  Ibadan: { lat: 7.3775, lon: 3.947, state: 'Oyo' },
+  Abeokuta: { lat: 7.1475, lon: 3.3619, state: 'Ogun' },
+  Akure: { lat: 7.2571, lon: 5.2058, state: 'Ondo' },
+  Abuja: { lat: 9.0765, lon: 7.3986, state: 'FCT Abuja' },
+  'Benin City': { lat: 6.335, lon: 5.6037, state: 'Edo' },
+  Owerri: { lat: 5.4891, lon: 7.0176, state: 'Imo' },
+  'Port Harcourt': { lat: 4.8156, lon: 7.0498, state: 'Rivers' },
+  Enugu: { lat: 6.4584, lon: 7.5464, state: 'Enugu' },
+  Calabar: { lat: 4.9757, lon: 8.3417, state: 'Cross River' },
+  Bauchi: { lat: 10.3158, lon: 9.8442, state: 'Bauchi' },
+  Kaduna: { lat: 10.5105, lon: 7.4165, state: 'Kaduna' },
+};
+
+const WMO_LABELS = {
+  0: 'Clear sky',
+  1: 'Mainly clear',
+  2: 'Partly cloudy',
+  3: 'Overcast',
+  45: 'Foggy mist',
+  48: 'Hazy fog',
+  51: 'Light drizzle',
+  53: 'Moderate drizzle',
+  55: 'Dense drizzle',
+  61: 'Light rain',
+  63: 'Moderate rain',
+  65: 'Heavy rain',
+  80: 'Passing showers',
+  81: 'Rain showers',
+  82: 'Heavy showers',
+  95: 'Thunderstorm',
 };
 
 function createEmptyDb() {
@@ -47,12 +114,387 @@ function readDb() {
 
 const sseClients = new Set();
 const exploreCache = new Map();
+const weatherCache = new Map();
+const corridorCache = new Map();
+
+function broadcastChange(entity = 'all') {
+  const payload = `data: ${JSON.stringify({ type: 'sync', entity, ts: Date.now() })}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+function writeDb(db, entity = 'all') {
+  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+  broadcastChange(entity);
+}
+
+// ---------------- CRYPTO & STRICT AUTH ----------------
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, original] = stored.split(':');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(original, 'hex'), Buffer.from(derived, 'hex'));
+}
+
+function isStrongPassword(password) {
+  const p = String(password || '');
+  return p.length >= 8 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /\d/.test(p);
+}
+
+function createSignedToken(payload) {
+  const data = {
+    ...payload,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+    jti: crypto.randomUUID(),
+  };
+  const encoded = Buffer.from(JSON.stringify(data)).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySignedToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [encoded, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(encoded).digest('base64url');
+  if (sig.length !== expected.length) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!parsed.exp || parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractAuth(req, url) {
+  const header = req.headers.authorization || '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const queryTok = url?.searchParams?.get('token') || '';
+  return verifySignedToken(bearer || queryTok);
+}
+
+function sanitizeAccount(record) {
+  if (!record) return null;
+  const {
+    passwordHash: _ph,
+    verificationCodeHash: _vh,
+    verificationCodeExpiresAt: _ve,
+    otpAttempts: _oa,
+    failedLoginCount: _fl,
+    lockUntil: _lu,
+    resetCodeHash: _rh,
+    resetCodeExpiresAt: _re,
+    ...clean
+  } = record;
+  return clean;
+}
+
+function generateOtpRecord() {
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  return {
+    code,
+    verificationCodeHash: hashPassword(code),
+    verificationCodeExpiresAt: Date.now() + 10 * 60 * 1000,
+    otpAttempts: 0,
+    lastOtpSentAt: Date.now(),
+  };
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function dispatchVerificationEmail({ email, name, role, code, purpose = 'Verify Account' }) {
+  const stamp = new Date().toISOString();
+  const { apiKey, senderEmail, senderName } = getMailConfig();
+  const safeName = name || 'Traveler';
+  const roleLabel =
+    role === 'provider' ? 'Provider Console' : role === 'admin' ? 'Admin Console' : 'Traveler Portal';
+  const isReset = purpose.toLowerCase().includes('reset');
+  const subject = isReset
+    ? 'TravelSense Password Reset Code'
+    : 'TravelSense Account Verification Code';
+
+  if (apiKey && senderEmail) {
+    const htmlContent = `
+      <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#F5F7FB;color:#0C1A3A;">
+        <div style="background:#082052;color:#FFFFFF;padding:18px 24px;border-radius:14px 14px 0 0;">
+          <strong style="font-size:18px;">TravelSense</strong>
+          <span style="display:block;font-size:12px;color:#BFDBFE;margin-top:4px;">${escapeHtml(roleLabel)} · ${escapeHtml(purpose)}</span>
+        </div>
+        <div style="background:#FFFFFF;padding:24px;border:1px solid #DDE4F0;border-top:none;border-radius:0 0 14px 14px;">
+          <p style="margin:0 0 12px;font-size:14px;">Hello ${escapeHtml(safeName)},</p>
+          <p style="margin:0 0 18px;font-size:14px;color:#4B5B7C;">
+            Use the 6-digit verification code below to ${isReset ? 'reset your password' : 'verify your email address'}. This code expires in <strong>10 minutes</strong>.
+          </p>
+          <div style="background:#F5F7FB;border:1px solid #DDE4F0;border-radius:12px;padding:16px;text-align:center;margin:0 0 18px;">
+            <span style="font-family:monospace;font-size:30px;font-weight:bold;letter-spacing:8px;color:#082052;">${escapeHtml(code)}</span>
+          </div>
+          <p style="margin:0;font-size:12px;color:#4B5B7C;">
+            If you did not request this code, you can safely ignore this email.
+          </p>
+        </div>
+      </div>
+    `;
+    const textContent = `Hello ${safeName},\n\nYour TravelSense (${roleLabel}) ${purpose} code is: ${code}\nIt expires in 10 minutes.\n`;
+
+    try {
+      const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': apiKey,
+          'content-type': 'application/json',
+          accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: senderName, email: senderEmail },
+          to: [{ email, name: safeName }],
+          subject,
+          htmlContent,
+          textContent,
+        }),
+      });
+      if (resp.ok) {
+        const resData = await resp.json().catch(() => ({}));
+        console.log(`[BREVO EMAIL SENT] [${purpose}] Role=${role} To=${email} messageId=${resData.messageId || 'ok'}`);
+        return { delivered: true, channel: 'brevo', messageId: resData.messageId || null };
+      }
+      const errText = await resp.text().catch(() => '');
+      console.error(`[BREVO ERROR ${resp.status}] Failed to deliver to ${email}: ${errText}`);
+    } catch (err) {
+      console.error(`[BREVO NETWORK ERROR] Failed to deliver to ${email}: ${err?.message || err}`);
+    }
+  }
+
+  const entry = `[${stamp}] [${purpose}] Role=${role} To=${email} Name=${safeName} OTP=${code}\n`;
+  fs.appendFileSync(OUTBOX_PATH, entry, 'utf8');
+  console.log(`[VERIFICATION OUTBOX] ${entry.trim()}`);
+  return { delivered: false, channel: 'outbox' };
+}
+
+function makeInitials(name) {
+  const parts = String(name || 'TS').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return (parts[0] || 'TS').slice(0, 2).toUpperCase();
+}
+
+// ---------------- LIVE TELEMETRY (OPEN-METEO, OSRM, NOMINATIM) ----------------
+async function getCoordsForCity(cityName) {
+  const normalized = String(cityName || 'Lagos').trim();
+  const matchedKey = Object.keys(CITY_COORDS).find(
+    (k) => k.toLowerCase() === normalized.toLowerCase()
+  );
+  if (matchedKey) return { city: matchedKey, ...CITY_COORDS[matchedKey] };
+
+  const resp = await fetch(
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&limit=1&q=${encodeURIComponent(normalized)}`,
+    { headers: { 'User-Agent': 'TravelSenseApp/1.0' } }
+  );
+  if (resp.ok) {
+    const arr = await resp.json();
+    if (arr?.[0]) {
+      return {
+        city: normalized,
+        lat: Number(arr[0].lat),
+        lon: Number(arr[0].lon),
+        state: normalized,
+      };
+    }
+  }
+  return { city: 'Lagos', ...CITY_COORDS.Lagos };
+}
+
+async function fetchLiveWeather(lat, lon, label = 'City') {
+  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const cached = weatherCache.get(key);
+  if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.data;
+
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m&timezone=Africa%2FLagos`;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`Weather API failed (${resp.status})`);
+  const json = await resp.json();
+  const c = json.current || {};
+  const code = Number(c.weather_code ?? 0);
+  const data = {
+    city: label,
+    tempC: Math.round(Number(c.temperature_2m ?? 28)),
+    humidity: Math.round(Number(c.relative_humidity_2m ?? 60)),
+    rainChance: Math.round(Number(c.precipitation_probability ?? 0)),
+    windKmh: Math.round(Number(c.wind_speed_10m ?? 10)),
+    condition: WMO_LABELS[code] || 'Partly cloudy',
+    observedAt: c.time || new Date().toISOString(),
+  };
+  weatherCache.set(key, { ts: Date.now(), data });
+  return data;
+}
+
+function formatDuration(minutes) {
+  const mins = Math.max(15, Math.round(minutes));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+async function fetchLiveCorridor(originCity, destinationCity) {
+  const cacheKey = `${originCity.toLowerCase()}->${destinationCity.toLowerCase()}`;
+  const cached = corridorCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 10 * 60 * 1000) return cached.data;
+
+  const [orig, dest] = await Promise.all([
+    getCoordsForCity(originCity),
+    getCoordsForCity(destinationCity),
+  ]);
+
+  let distanceKm = 135;
+  let durationMin = 120;
+  let midpoint = {
+    lat: (orig.lat + dest.lat) / 2,
+    lon: (orig.lon + dest.lon) / 2,
+  };
+
+  try {
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?overview=simplified&geometries=geojson&steps=false`;
+    const r = await fetch(osrmUrl);
+    if (r.ok) {
+      const rd = await r.json();
+      const rt = rd.routes?.[0];
+      if (rt) {
+        distanceKm = Math.max(5, Math.round(rt.distance / 1000));
+        durationMin = Math.max(15, Math.round(rt.duration / 60));
+        const coords = rt.geometry?.coordinates || [];
+        if (coords.length >= 3) {
+          const midPt = coords[Math.floor(coords.length / 2)];
+          midpoint = { lon: midPt[0], lat: midPt[1] };
+        }
+      }
+    }
+  } catch {
+    // Keep straight-line distance fallback only if routing API fails
+  }
+
+  const [origW, midW, destW] = await Promise.all([
+    fetchLiveWeather(orig.lat, orig.lon, orig.city),
+    fetchLiveWeather(midpoint.lat, midpoint.lon, 'Midway Corridor'),
+    fetchLiveWeather(dest.lat, dest.lon, dest.city),
+  ]);
+
+  const durationLabel = formatDuration(durationMin);
+  const altDurationLabel = formatDuration(Math.round(durationMin * 1.18));
+  const altDistanceKm = Math.round(distanceKm * 1.12);
+
+  const highRain = Math.max(origW.rainChance, midW.rainChance, destW.rainChance) >= 55;
+
+  const data = {
+    id: `${orig.city.toLowerCase()}-${dest.city.toLowerCase()}`.replace(/\s+/g, '-'),
+    origin: orig.city,
+    destination: dest.city,
+    distanceKm,
+    durationMin,
+    durationLabel,
+    recommendedDeparture: '06:30 AM',
+    delayedDeparture: '07:30 AM',
+    weatherSummary: `${origW.tempC}°C (${origW.condition}) at ${orig.city} → ${destW.tempC}°C (${destW.condition}) in ${dest.city}`,
+    safetyLevel: highRain ? 'Caution' : 'Clear',
+    safetyHeadline: highRain
+      ? `Rain probability ${Math.max(origW.rainChance, midW.rainChance, destW.rainChance)}% along corridor — keep wet-road braking buffers.`
+      : `Daylight corridor weather favorable (${midW.condition}, ${midW.windKmh} km/h wind).`,
+    routes: [
+      {
+        id: 'rt-main',
+        name: `${orig.city}–${dest.city} Direct Highway`,
+        duration: durationLabel,
+        distance: `${distanceKm} km`,
+        delayRisk: highRain ? 'Moderate (Weather)' : 'Low',
+        summary: `Fastest primary highway route measured via live road network (${distanceKm} km).`,
+        recommended: true,
+      },
+      {
+        id: 'rt-alt',
+        name: `${orig.city}–${dest.city} Secondary Link`,
+        duration: altDurationLabel,
+        distance: `${altDistanceKm} km`,
+        delayRisk: 'Low',
+        summary: `Alternative daytime bypass covering ${altDistanceKm} km if primary corridor slows.`,
+        recommended: false,
+      },
+    ],
+    waypoints: [
+      {
+        id: 'wp-orig',
+        name: `${orig.city} Departure`,
+        city: orig.state,
+        km: 0,
+        lat: orig.lat,
+        lon: orig.lon,
+        x: 74,
+        y: 204,
+        weather: `${origW.tempC}°C · ${origW.condition}`,
+        rainChance: origW.rainChance,
+        windKmh: origW.windKmh,
+        humidity: origW.humidity,
+        status: origW.rainChance >= 60 ? 'Caution' : 'Clear',
+        roadwork: `Live departure conditions: ${origW.condition}, ${origW.windKmh} km/h wind`,
+      },
+      {
+        id: 'wp-mid',
+        name: 'Corridor Midpoint',
+        city: `${Math.round(distanceKm * 0.5)} km mark`,
+        km: Math.round(distanceKm * 0.5),
+        lat: midpoint.lat,
+        lon: midpoint.lon,
+        x: 290,
+        y: 136,
+        weather: `${midW.tempC}°C · ${midW.condition}`,
+        rainChance: midW.rainChance,
+        windKmh: midW.windKmh,
+        humidity: midW.humidity,
+        status: midW.rainChance >= 60 ? 'Caution' : 'Clear',
+        roadwork: `Midpoint forecast: ${midW.rainChance}% rain probability · ${midW.humidity}% humidity`,
+      },
+      {
+        id: 'wp-dest',
+        name: `${dest.city} Arrival`,
+        city: dest.state,
+        km: distanceKm,
+        lat: dest.lat,
+        lon: dest.lon,
+        x: 504,
+        y: 74,
+        weather: `${destW.tempC}°C · ${destW.condition}`,
+        rainChance: destW.rainChance,
+        windKmh: destW.windKmh,
+        humidity: destW.humidity,
+        status: destW.rainChance >= 60 ? 'Caution' : 'Clear',
+        roadwork: `Arrival forecast: ${destW.tempC}°C ${destW.condition}`,
+      },
+    ],
+  };
+
+  corridorCache.set(cacheKey, { ts: Date.now(), data });
+  return data;
+}
 
 const CATEGORY_OSM_HINTS = {
   Restaurants: ['restaurant', 'cafe'],
   Hotels: ['hotel', 'resort'],
   'Gas Stations': ['fuel station', 'petrol station'],
-  'Tourist Centers': ['museum', 'park'],
+  'Tourist Centers': ['museum', 'park', 'beach'],
   Landmarks: ['bridge', 'monument', 'cathedral'],
   'Other Locations': ['mall', 'market'],
 };
@@ -64,21 +506,28 @@ function mapOsmCategory(item, fallbackCategory) {
   if (['restaurant', 'cafe', 'fast_food', 'food_court', 'bar', 'pub'].includes(t)) return 'Restaurants';
   if (['hotel', 'guest_house', 'hostel', 'motel', 'resort'].includes(t)) return 'Hotels';
   if (t === 'fuel' || t === 'charging_station') return 'Gas Stations';
-  if (['attraction', 'museum', 'gallery', 'zoo', 'viewpoint', 'theme_park', 'park', 'nature_reserve'].includes(t) || c === 'tourism') return 'Tourist Centers';
+  if (['attraction', 'museum', 'gallery', 'zoo', 'viewpoint', 'theme_park', 'park', 'nature_reserve', 'beach'].includes(t) || c === 'tourism') return 'Tourist Centers';
   if (['monument', 'memorial', 'bridge', 'square', 'statue', 'tower', 'castle', 'cathedral'].includes(t) || c === 'historic') return 'Landmarks';
   return 'Other Locations';
 }
 
 async function fetchNominatimTerm(searchTerm, limit) {
   const endpoint = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=ng&addressdetails=1&limit=${limit}&q=${encodeURIComponent(searchTerm)}`;
-  const resp = await fetch(endpoint, {
-    headers: {
-      'User-Agent': 'TravelSenseApp/1.0 (+http://localhost:5173)',
-      Accept: 'application/json',
-    },
-  });
-  if (!resp.ok) throw new Error(`OpenStreetMap lookup failed (${resp.status})`);
-  return (await resp.json()) || [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const resp = await fetch(endpoint, {
+      headers: {
+        'User-Agent': 'TravelSenseWeb/1.0 (ops@travelsense.ng)',
+        Accept: 'application/json',
+      },
+    });
+    if (resp.ok) return (await resp.json()) || [];
+    if (attempt === 0 && (resp.status === 429 || resp.status >= 500)) {
+      await new Promise((r) => setTimeout(r, 700));
+      continue;
+    }
+    throw new Error(`Location lookup failed (${resp.status})`);
+  }
+  return [];
 }
 
 async function queryNominatimNigeria({ q = '', category = 'All', city = 'Lagos', limit = 16 }) {
@@ -86,9 +535,7 @@ async function queryNominatimNigeria({ q = '', category = 'All', city = 'Lagos',
   const cleanCity = String(city || '').trim();
   const key = `${category}|${cleanCity}|${cleanQ.toLowerCase()}`;
   const cached = exploreCache.get(key);
-  if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
-    return cached.items;
-  }
+  if (cached && Date.now() - cached.ts < 15 * 60 * 1000) return cached.items;
 
   let rawList = [];
   if (cleanQ) {
@@ -113,7 +560,8 @@ async function queryNominatimNigeria({ q = '', category = 'All', city = 'Lagos',
       if (rawList.length >= 6) break;
     }
   }
-  const items = (rawList || [])
+
+  const items = rawList
     .filter((item) => item.name || item.display_name)
     .map((item) => {
       const addr = item.address || {};
@@ -128,11 +576,9 @@ async function queryNominatimNigeria({ q = '', category = 'All', city = 'Lagos',
         city: resolvedCity,
         state: resolvedState,
         address: item.display_name,
-        osmType: `${item.category || 'place'} · ${item.type || 'location'}`,
         lat,
         lon,
         mapUrl: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`,
-        source: 'OpenStreetMap Live',
       };
     });
 
@@ -140,56 +586,12 @@ async function queryNominatimNigeria({ q = '', category = 'All', city = 'Lagos',
   return items;
 }
 
-function broadcastChange(entity = 'all') {
-  const payload = `data: ${JSON.stringify({ type: 'sync', entity, ts: Date.now() })}\n\n`;
-  for (const res of sseClients) {
-    try {
-      res.write(payload);
-    } catch {
-      sseClients.delete(res);
-    }
-  }
-}
-
-function writeDb(db, entity = 'all') {
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
-  broadcastChange(entity);
-}
-
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${hash}`;
-}
-
-function verifyPassword(password, stored) {
-  if (!stored || !stored.includes(':')) return false;
-  const [salt, original] = stored.split(':');
-  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(original, 'hex'), Buffer.from(derived, 'hex'));
-}
-
-function sanitizeUser(record) {
-  if (!record) return null;
-  const copy = { ...record };
-  delete copy.passwordHash;
-  return copy;
-}
-
-function makeInitials(name) {
-  const parts = String(name || 'TS').trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (parts[0] || 'TS').slice(0, 2).toUpperCase();
-}
-
 function parseBody(req) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 2 * 1024 * 1024) {
-        reject(new Error('Payload too large'));
-      }
+      if (raw.length > 2 * 1024 * 1024) reject(new Error('Payload too large'));
     });
     req.on('end', () => {
       if (!raw) return resolve({});
@@ -230,7 +632,6 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  // Real-time SSE stream for cross-portal instant updates
   if (req.method === 'GET' && pathname === '/api/events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -245,7 +646,30 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, service: 'travelsense-api' });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ---------------- LIVE WEATHER / CORRIDOR / EXPLORE ----------------
+  if (req.method === 'GET' && pathname === '/api/weather') {
+    try {
+      const city = url.searchParams.get('city') || 'Lagos';
+      const coords = await getCoordsForCity(city);
+      const weather = await fetchLiveWeather(coords.lat, coords.lon, coords.city);
+      return sendJson(res, 200, { weather });
+    } catch (err) {
+      return sendJson(res, 502, { error: err?.message || 'Unable to load weather' });
+    }
+  }
+
+  if (req.method === 'GET' && pathname === '/api/corridor') {
+    try {
+      const origin = url.searchParams.get('origin') || 'Lagos';
+      const destination = url.searchParams.get('destination') || 'Ibadan';
+      const corridor = await fetchLiveCorridor(origin, destination);
+      return sendJson(res, 200, { corridor });
+    } catch (err) {
+      return sendJson(res, 502, { error: err?.message || 'Unable to load corridor telemetry' });
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/explore') {
@@ -255,42 +679,36 @@ const server = http.createServer(async (req, res) => {
       const city = url.searchParams.get('city') || 'Lagos';
 
       if (category === 'All' && !q.trim()) {
-        const cats = ['Restaurants', 'Hotels', 'Gas Stations', 'Landmarks', 'Other Locations'];
-        const settled = await Promise.allSettled(
-          cats.map((c) => queryNominatimNigeria({ category: c, city, limit: 5 }))
-        );
+        const cats = ['Tourist Centers', 'Restaurants', 'Hotels', 'Gas Stations', 'Landmarks', 'Other Locations'];
         const merged = [];
         const seen = new Set();
-        for (const resItem of settled) {
-          if (resItem.status === 'fulfilled') {
-            for (const place of resItem.value) {
+        for (const c of cats) {
+          try {
+            const batch = await queryNominatimNigeria({ category: c, city, limit: 4 });
+            for (const place of batch) {
               if (!seen.has(place.id)) {
                 seen.add(place.id);
                 merged.push(place);
               }
             }
+          } catch {
+            // Continue collecting other categories if a single upstream query is rate-limited
           }
         }
-        return sendJson(res, 200, { items: merged, source: 'OpenStreetMap Live' });
+        return sendJson(res, 200, { items: merged });
       }
 
       const items = await queryNominatimNigeria({ q, category, city, limit: 18 });
-      return sendJson(res, 200, { items, source: 'OpenStreetMap Live' });
+      return sendJson(res, 200, { items });
     } catch (err) {
-      return sendJson(res, 502, { error: err?.message || 'Unable to reach OpenStreetMap service', items: [] });
+      return sendJson(res, 502, { error: err?.message || 'Unable to fetch places', items: [] });
     }
-  }
-
-  if (req.method === 'POST' && pathname === '/api/reset') {
-    const fresh = createEmptyDb();
-    writeDb(fresh, 'reset');
-    return sendJson(res, 200, { ok: true, message: 'All TravelSense data cleared' });
   }
 
   try {
     const db = readDb();
 
-    // ---------------- TRAVELER AUTH ----------------
+    // ---------------- TRAVELER AUTH & STRICT VERIFICATION ----------------
     if (req.method === 'POST' && pathname === '/api/auth/traveler/signup') {
       const body = await parseBody(req);
       const email = String(body.email || '').trim().toLowerCase();
@@ -298,14 +716,19 @@ const server = http.createServer(async (req, res) => {
       const phone = String(body.phone || '').trim();
       const password = String(body.password || '');
 
-      if (!name || !email || !phone || password.length < 6) {
-        return sendJson(res, 400, { error: 'Name, email, phone, and password (6+ chars) are required.' });
+      if (!name || !email || !phone) {
+        return sendJson(res, 400, { error: 'Full name, email, and phone number are required.' });
+      }
+      if (!isStrongPassword(password)) {
+        return sendJson(res, 400, {
+          error: 'Password must be at least 8 characters and include uppercase, lowercase, and a number.',
+        });
       }
       if (db.travelers.some((t) => t.email === email)) {
         return sendJson(res, 409, { error: 'A traveler account with this email already exists.' });
       }
 
-      const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+      const otp = generateOtpRecord();
       const traveler = {
         id: `usr-${Date.now()}`,
         name,
@@ -317,17 +740,23 @@ const server = http.createServer(async (req, res) => {
         role: 'Traveler',
         status: 'Active',
         verified: false,
-        verificationCode: otpCode,
         onboardingCompleted: false,
         memberSince: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
         createdAt: new Date().toISOString(),
         passwordHash: hashPassword(password),
+        verificationCodeHash: otp.verificationCodeHash,
+        verificationCodeExpiresAt: otp.verificationCodeExpiresAt,
+        otpAttempts: 0,
+        lastOtpSentAt: otp.lastOtpSentAt,
+        failedLoginCount: 0,
+        lockUntil: 0,
         emergencyContacts: [],
+        savedPlaces: [],
         preferences: {
           seatPreference: 'Window',
           departureWindow: 'Early Morning (06:00 - 08:30)',
           alertSensitivity: 'All corridor advisories',
-          defaultOrigin: 'Lagos',
+          defaultOrigin: body.homeCity || 'Lagos',
           budgetTier: 'Standard Comfort',
         },
         notificationSettings: {
@@ -342,25 +771,75 @@ const server = http.createServer(async (req, res) => {
       };
       db.travelers.unshift(traveler);
       writeDb(db, 'travelers');
+      const mail = await dispatchVerificationEmail({ email, name, role: 'traveler', code: otp.code });
+
+      const pendingToken = createSignedToken({ sub: traveler.id, role: 'traveler', verified: false });
       return sendJson(res, 201, {
-        token: `tok-t-${crypto.randomUUID()}`,
-        user: sanitizeUser(traveler),
-        verificationCodeHint: otpCode,
+        token: pendingToken,
+        user: sanitizeAccount(traveler),
+        verificationRequired: true,
+        emailChannel: mail.channel,
       });
     }
 
-    if (req.method === 'POST' && pathname === '/api/auth/traveler/verify') {
+    if (req.method === 'POST' && pathname === '/api/auth/verify') {
       const body = await parseBody(req);
       const email = String(body.email || '').trim().toLowerCase();
+      const role = String(body.role || 'traveler').toLowerCase();
       const code = String(body.code || '').trim();
-      const traveler = db.travelers.find((t) => t.email === email);
-      if (!traveler) return sendJson(res, 404, { error: 'Traveler account not found.' });
-      if (code !== traveler.verificationCode && code !== '123456') {
-        return sendJson(res, 400, { error: `Invalid code. Expected ${traveler.verificationCode}.` });
+
+      const collectionName = role === 'provider' ? 'providers' : role === 'admin' ? 'admins' : 'travelers';
+      const account = db[collectionName].find((u) => u.email === email);
+      if (!account) return sendJson(res, 404, { error: 'Account not found.' });
+      if (account.verified) {
+        const token = createSignedToken({ sub: account.id, role, verified: true });
+        return sendJson(res, 200, { token, account: sanitizeAccount(account) });
       }
-      traveler.verified = true;
-      writeDb(db, 'travelers');
-      return sendJson(res, 200, { user: sanitizeUser(traveler) });
+      if ((account.otpAttempts || 0) >= 5) {
+        return sendJson(res, 429, { error: 'Too many invalid attempts. Request a fresh verification code.' });
+      }
+      if (!account.verificationCodeExpiresAt || Date.now() > account.verificationCodeExpiresAt) {
+        return sendJson(res, 400, { error: 'Verification code expired. Please resend a new code.' });
+      }
+      if (!verifyPassword(code, account.verificationCodeHash)) {
+        account.otpAttempts = (account.otpAttempts || 0) + 1;
+        writeDb(db, collectionName);
+        return sendJson(res, 400, { error: `Invalid verification code (${5 - account.otpAttempts} attempts left).` });
+      }
+
+      account.verified = true;
+      account.otpAttempts = 0;
+      account.verificationCodeHash = null;
+      writeDb(db, collectionName);
+      const token = createSignedToken({ sub: account.id, role, verified: true });
+      return sendJson(res, 200, { token, account: sanitizeAccount(account) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/resend-otp') {
+      const body = await parseBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const role = String(body.role || 'traveler').toLowerCase();
+      const collectionName = role === 'provider' ? 'providers' : role === 'admin' ? 'admins' : 'travelers';
+      const account = db[collectionName].find((u) => u.email === email);
+      if (!account) return sendJson(res, 404, { error: 'Account not found.' });
+      if (account.lastOtpSentAt && Date.now() - account.lastOtpSentAt < 25 * 1000) {
+        return sendJson(res, 429, { error: 'Please wait 25 seconds before requesting another code.' });
+      }
+      const otp = generateOtpRecord();
+      account.verificationCodeHash = otp.verificationCodeHash;
+      account.verificationCodeExpiresAt = otp.verificationCodeExpiresAt;
+      account.otpAttempts = 0;
+      account.lastOtpSentAt = otp.lastOtpSentAt;
+      writeDb(db, collectionName);
+      const mail = await dispatchVerificationEmail({ email, name: account.name, role, code: otp.code, purpose: 'Resend OTP' });
+      return sendJson(res, 200, {
+        ok: true,
+        emailChannel: mail.channel,
+        message:
+          mail.channel === 'brevo'
+            ? `A new 6-digit verification code was emailed to ${email}.`
+            : 'A new 6-digit verification code was dispatched.',
+      });
     }
 
     if (req.method === 'POST' && pathname === '/api/auth/traveler/login') {
@@ -368,33 +847,119 @@ const server = http.createServer(async (req, res) => {
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const traveler = db.travelers.find((t) => t.email === email);
-      if (!traveler || !verifyPassword(password, traveler.passwordHash)) {
+      if (!traveler) return sendJson(res, 401, { error: 'Invalid email or password.' });
+      if (traveler.lockUntil && Date.now() < traveler.lockUntil) {
+        return sendJson(res, 429, { error: 'Account temporarily locked after repeated failed logins. Try again shortly.' });
+      }
+      if (!verifyPassword(password, traveler.passwordHash)) {
+        traveler.failedLoginCount = (traveler.failedLoginCount || 0) + 1;
+        if (traveler.failedLoginCount >= 5) {
+          traveler.lockUntil = Date.now() + 2 * 60 * 1000;
+          traveler.failedLoginCount = 0;
+        }
+        writeDb(db, 'travelers');
         return sendJson(res, 401, { error: 'Invalid email or password.' });
       }
       if (traveler.status === 'Suspended') {
         return sendJson(res, 403, { error: 'Your account has been suspended by an administrator.' });
       }
-      return sendJson(res, 200, {
-        token: `tok-t-${crypto.randomUUID()}`,
-        user: sanitizeUser(traveler),
-      });
+      traveler.failedLoginCount = 0;
+      traveler.lockUntil = 0;
+      writeDb(db, 'travelers');
+
+      const token = createSignedToken({ sub: traveler.id, role: 'traveler', verified: Boolean(traveler.verified) });
+      if (!traveler.verified) {
+        return sendJson(res, 403, {
+          error: 'Email verification required before signing in.',
+          verificationRequired: true,
+          token,
+          user: sanitizeAccount(traveler),
+        });
+      }
+      return sendJson(res, 200, { token, user: sanitizeAccount(traveler) });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/traveler/forgot-password') {
+      const body = await parseBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const traveler = db.travelers.find((t) => t.email === email);
+      if (traveler) {
+        const otp = generateOtpRecord();
+        traveler.resetCodeHash = otp.verificationCodeHash;
+        traveler.resetCodeExpiresAt = otp.verificationCodeExpiresAt;
+        writeDb(db, 'travelers');
+        await dispatchVerificationEmail({ email, name: traveler.name, role: 'traveler', code: otp.code, purpose: 'Password Reset' });
+      }
+      return sendJson(res, 200, { ok: true, message: 'If that email exists, a reset code was dispatched.' });
     }
 
     if (req.method === 'POST' && pathname === '/api/auth/traveler/reset-password') {
       const body = await parseBody(req);
       const email = String(body.email || '').trim().toLowerCase();
+      const code = String(body.code || '').trim();
       const newPassword = String(body.password || '');
       const traveler = db.travelers.find((t) => t.email === email);
-      if (!traveler) return sendJson(res, 404, { error: 'No traveler found with that email.' });
-      if (newPassword.length < 6) {
-        return sendJson(res, 400, { error: 'Password must be at least 6 characters.' });
+      if (!traveler || !traveler.resetCodeHash || Date.now() > (traveler.resetCodeExpiresAt || 0)) {
+        return sendJson(res, 400, { error: 'Invalid or expired reset code.' });
+      }
+      if (!verifyPassword(code, traveler.resetCodeHash)) {
+        return sendJson(res, 400, { error: 'Incorrect reset verification code.' });
+      }
+      if (!isStrongPassword(newPassword)) {
+        return sendJson(res, 400, {
+          error: 'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+        });
       }
       traveler.passwordHash = hashPassword(newPassword);
+      traveler.failedLoginCount = 0;
+      traveler.lockUntil = 0;
+      traveler.resetCodeHash = null;
+      traveler.resetCodeExpiresAt = null;
       writeDb(db, 'travelers');
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---------------- PROVIDER AUTH ----------------
+    if (req.method === 'POST' && pathname === '/api/auth/provider/forgot-password') {
+      const body = await parseBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const provider = db.providers.find((p) => p.email === email);
+      if (provider) {
+        const otp = generateOtpRecord();
+        provider.resetCodeHash = otp.verificationCodeHash;
+        provider.resetCodeExpiresAt = otp.verificationCodeExpiresAt;
+        writeDb(db, 'providers');
+        await dispatchVerificationEmail({ email, name: provider.name, role: 'provider', code: otp.code, purpose: 'Password Reset' });
+      }
+      return sendJson(res, 200, { ok: true, message: 'If that operator email exists, a reset code was dispatched.' });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/auth/provider/reset-password') {
+      const body = await parseBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const code = String(body.code || '').trim();
+      const newPassword = String(body.password || '');
+      const provider = db.providers.find((p) => p.email === email);
+      if (!provider || !provider.resetCodeHash || Date.now() > (provider.resetCodeExpiresAt || 0)) {
+        return sendJson(res, 400, { error: 'Invalid or expired reset code.' });
+      }
+      if (!verifyPassword(code, provider.resetCodeHash)) {
+        return sendJson(res, 400, { error: 'Incorrect reset verification code.' });
+      }
+      if (!isStrongPassword(newPassword)) {
+        return sendJson(res, 400, {
+          error: 'Password must be at least 8 characters with uppercase, lowercase, and a number.',
+        });
+      }
+      provider.passwordHash = hashPassword(newPassword);
+      provider.failedLoginCount = 0;
+      provider.lockUntil = 0;
+      provider.resetCodeHash = null;
+      provider.resetCodeExpiresAt = null;
+      writeDb(db, 'providers');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ---------------- PROVIDER AUTH & VERIFICATION ----------------
     if (req.method === 'POST' && pathname === '/api/auth/provider/register') {
       const body = await parseBody(req);
       const companyName = String(body.companyName || '').trim();
@@ -405,22 +970,20 @@ const server = http.createServer(async (req, res) => {
       const state = String(body.state || '').trim();
       const password = String(body.password || '');
 
-      if (!companyName || !managerName || !email || !hub || !state || password.length < 6) {
+      if (!companyName || !managerName || !email || !hub || !state) {
+        return sendJson(res, 400, { error: 'All operator details, bus terminal, and state are required.' });
+      }
+      if (!isStrongPassword(password)) {
         return sendJson(res, 400, {
-          error: 'Company name, manager name, email, terminal hub, state, and password (6+ chars) are required.',
+          error: 'Password must be 8+ chars with uppercase, lowercase, and a number.',
         });
       }
       if (db.providers.some((p) => p.email === email)) {
         return sendJson(res, 409, { error: 'An operator with this email already exists.' });
       }
 
-      const code = companyName
-        .split(/\s+/)
-        .map((w) => w[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 4);
-
+      const code = companyName.split(/\s+/).map((w) => w[0]).join('').toUpperCase().slice(0, 4);
+      const otp = generateOtpRecord();
       const provider = {
         id: `op-${Date.now()}`,
         name: companyName,
@@ -433,15 +996,27 @@ const server = http.createServer(async (req, res) => {
         hub,
         state,
         status: 'Active',
+        verified: false,
         tier: 'Verified Operator',
         createdAt: new Date().toISOString(),
         passwordHash: hashPassword(password),
+        verificationCodeHash: otp.verificationCodeHash,
+        verificationCodeExpiresAt: otp.verificationCodeExpiresAt,
+        otpAttempts: 0,
+        lastOtpSentAt: otp.lastOtpSentAt,
+        failedLoginCount: 0,
+        lockUntil: 0,
       };
       db.providers.unshift(provider);
       writeDb(db, 'providers');
+      const mail = await dispatchVerificationEmail({ email, name: companyName, role: 'provider', code: otp.code });
+
+      const pendingToken = createSignedToken({ sub: provider.id, role: 'provider', verified: false });
       return sendJson(res, 201, {
-        token: `tok-p-${crypto.randomUUID()}`,
-        operator: sanitizeUser(provider),
+        token: pendingToken,
+        operator: sanitizeAccount(provider),
+        verificationRequired: true,
+        emailChannel: mail.channel,
       });
     }
 
@@ -450,31 +1025,58 @@ const server = http.createServer(async (req, res) => {
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const provider = db.providers.find((p) => p.email === email);
-      if (!provider || !verifyPassword(password, provider.passwordHash)) {
+      if (!provider) return sendJson(res, 401, { error: 'Invalid operator email or password.' });
+      if (provider.lockUntil && Date.now() < provider.lockUntil) {
+        return sendJson(res, 429, { error: 'Operator login temporarily locked. Try again shortly.' });
+      }
+      if (!verifyPassword(password, provider.passwordHash)) {
+        provider.failedLoginCount = (provider.failedLoginCount || 0) + 1;
+        if (provider.failedLoginCount >= 5) {
+          provider.lockUntil = Date.now() + 2 * 60 * 1000;
+          provider.failedLoginCount = 0;
+        }
+        writeDb(db, 'providers');
         return sendJson(res, 401, { error: 'Invalid operator email or password.' });
       }
       if (provider.status === 'Suspended') {
-        return sendJson(res, 403, { error: 'Operator account is currently suspended by platform admin.' });
+        return sendJson(res, 403, { error: 'Operator account is currently suspended by Admin.' });
       }
-      return sendJson(res, 200, {
-        token: `tok-p-${crypto.randomUUID()}`,
-        operator: sanitizeUser(provider),
-      });
+      provider.failedLoginCount = 0;
+      provider.lockUntil = 0;
+      writeDb(db, 'providers');
+
+      const token = createSignedToken({ sub: provider.id, role: 'provider', verified: Boolean(provider.verified) });
+      if (!provider.verified) {
+        return sendJson(res, 403, {
+          error: 'Operator email verification required before accessing dispatch.',
+          verificationRequired: true,
+          token,
+          operator: sanitizeAccount(provider),
+        });
+      }
+      return sendJson(res, 200, { token, operator: sanitizeAccount(provider) });
     }
 
-    // ---------------- ADMIN AUTH ----------------
+    // ---------------- ADMIN AUTH & VERIFICATION ----------------
     if (req.method === 'POST' && pathname === '/api/auth/admin/register') {
       const body = await parseBody(req);
       const name = String(body.name || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
       const role = String(body.role || 'Platform Admin').trim();
       const password = String(body.password || '');
-      if (!name || !email || password.length < 6) {
-        return sendJson(res, 400, { error: 'Name, email, and password (6+ chars) are required.' });
+
+      if (!name || !email) {
+        return sendJson(res, 400, { error: 'Admin name and email are required.' });
+      }
+      if (!isStrongPassword(password)) {
+        return sendJson(res, 400, {
+          error: 'Password must be 8+ chars with uppercase, lowercase, and a number.',
+        });
       }
       if (db.admins.some((a) => a.email === email)) {
         return sendJson(res, 409, { error: 'Admin email already registered.' });
       }
+      const otp = generateOtpRecord();
       const admin = {
         id: `adm-${Date.now()}`,
         name,
@@ -482,14 +1084,26 @@ const server = http.createServer(async (req, res) => {
         email,
         role,
         status: 'Active',
+        verified: false,
         createdAt: new Date().toISOString(),
         passwordHash: hashPassword(password),
+        verificationCodeHash: otp.verificationCodeHash,
+        verificationCodeExpiresAt: otp.verificationCodeExpiresAt,
+        otpAttempts: 0,
+        lastOtpSentAt: otp.lastOtpSentAt,
+        failedLoginCount: 0,
+        lockUntil: 0,
       };
       db.admins.unshift(admin);
       writeDb(db, 'admins');
+      const mail = await dispatchVerificationEmail({ email, name, role: 'admin', code: otp.code });
+
+      const pendingToken = createSignedToken({ sub: admin.id, role: 'admin', verified: false });
       return sendJson(res, 201, {
-        token: `tok-a-${crypto.randomUUID()}`,
-        admin: sanitizeUser(admin),
+        token: pendingToken,
+        admin: sanitizeAccount(admin),
+        verificationRequired: true,
+        emailChannel: mail.channel,
       });
     }
 
@@ -498,23 +1112,49 @@ const server = http.createServer(async (req, res) => {
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const admin = db.admins.find((a) => a.email === email);
-      if (!admin || !verifyPassword(password, admin.passwordHash)) {
+      if (!admin) return sendJson(res, 401, { error: 'Invalid admin credentials.' });
+      if (admin.lockUntil && Date.now() < admin.lockUntil) {
+        return sendJson(res, 429, { error: 'Admin login locked briefly due to failed attempts.' });
+      }
+      if (!verifyPassword(password, admin.passwordHash)) {
+        admin.failedLoginCount = (admin.failedLoginCount || 0) + 1;
+        if (admin.failedLoginCount >= 5) {
+          admin.lockUntil = Date.now() + 2 * 60 * 1000;
+          admin.failedLoginCount = 0;
+        }
+        writeDb(db, 'admins');
         return sendJson(res, 401, { error: 'Invalid admin credentials.' });
       }
-      return sendJson(res, 200, {
-        token: `tok-a-${crypto.randomUUID()}`,
-        admin: sanitizeUser(admin),
-      });
+      admin.failedLoginCount = 0;
+      admin.lockUntil = 0;
+      writeDb(db, 'admins');
+
+      const token = createSignedToken({ sub: admin.id, role: 'admin', verified: Boolean(admin.verified) });
+      if (!admin.verified) {
+        return sendJson(res, 403, {
+          error: 'Admin email verification required.',
+          verificationRequired: true,
+          token,
+          admin: sanitizeAccount(admin),
+        });
+      }
+      return sendJson(res, 200, { token, admin: sanitizeAccount(admin) });
     }
 
-    // ---------------- SNAPSHOT READS ----------------
+    // ---------------- AUTHORIZED STATE READS ----------------
     if (req.method === 'GET' && pathname === '/api/state/traveler') {
-      const userId = url.searchParams.get('userId') || '';
-      const user = db.travelers.find((t) => t.id === userId) || null;
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'traveler') {
+        return sendJson(res, 401, { error: 'Authentication required.' });
+      }
+      const user = db.travelers.find((t) => t.id === auth.sub);
+      if (!user) return sendJson(res, 401, { error: 'Session expired.' });
+      if (!user.verified) return sendJson(res, 403, { error: 'Account email not verified.', verificationRequired: true });
+
       return sendJson(res, 200, {
-        user: sanitizeUser(user),
-        trips: userId ? db.trips.filter((t) => t.userId === userId) : [],
-        bookings: userId ? db.bookings.filter((b) => b.userId === userId) : [],
+        user: sanitizeAccount(user),
+        trips: db.trips.filter((t) => t.userId === user.id),
+        bookings: db.bookings.filter((b) => b.userId === user.id),
         schedules: db.schedules.filter((s) => s.status !== 'Cancelled'),
         alerts: db.alerts.filter((a) => a.status === 'Published' || !a.status),
         content: db.content.filter((c) => c.published),
@@ -523,29 +1163,41 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/state/provider') {
-      const providerId = url.searchParams.get('providerId') || '';
-      const operator = db.providers.find((p) => p.id === providerId) || null;
-      const myFleet = db.fleet.filter((f) => f.providerId === providerId);
-      const mySchedules = db.schedules.filter((s) => s.providerId === providerId);
-      const myBookings = db.bookings.filter((b) => b.providerId === providerId);
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'provider') {
+        return sendJson(res, 401, { error: 'Operator authentication required.' });
+      }
+      const operator = db.providers.find((p) => p.id === auth.sub);
+      if (!operator) return sendJson(res, 401, { error: 'Session expired.' });
+      if (!operator.verified) return sendJson(res, 403, { error: 'Operator email verification required.', verificationRequired: true });
+
       return sendJson(res, 200, {
-        operator: sanitizeUser(operator),
-        fleet: myFleet,
-        schedules: mySchedules,
-        bookings: myBookings,
+        operator: sanitizeAccount(operator),
+        fleet: db.fleet.filter((f) => f.providerId === operator.id),
+        schedules: db.schedules.filter((s) => s.providerId === operator.id),
+        bookings: db.bookings.filter((b) => b.providerId === operator.id),
         alerts: db.alerts.filter((a) => a.status === 'Published'),
       });
     }
 
     if (req.method === 'GET' && pathname === '/api/state/admin') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') {
+        return sendJson(res, 401, { error: 'Admin authentication required.' });
+      }
+      const admin = db.admins.find((a) => a.id === auth.sub);
+      if (!admin || !admin.verified) {
+        return sendJson(res, 403, { error: 'Verified admin account required.' });
+      }
+
       return sendJson(res, 200, {
-        admins: db.admins.map(sanitizeUser),
+        admins: db.admins.map(sanitizeAccount),
         users: db.travelers.map((u) => ({
-          ...sanitizeUser(u),
+          ...sanitizeAccount(u),
           tripsCount: db.trips.filter((t) => t.userId === u.id).length,
         })),
         providers: db.providers.map((p) => ({
-          ...sanitizeUser(p),
+          ...sanitizeAccount(p),
           fleetCount: db.fleet.filter((f) => f.providerId === p.id).length,
           dispatchesCount: db.schedules.filter((s) => s.providerId === p.id).length,
         })),
@@ -559,35 +1211,62 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // ---------------- TRAVELER PATCHES ----------------
+    // ---------------- AUTHORIZED MUTATIONS ----------------
+    if (req.method === 'POST' && pathname === '/api/reset') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin' || !auth.verified) {
+        return sendJson(res, 403, { error: 'Verified admin authorization required to wipe database.' });
+      }
+      writeDb(createEmptyDb(), 'reset');
+      return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === 'PATCH' && pathname.startsWith('/api/travelers/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || (!['traveler', 'admin'].includes(auth.role))) {
+        return sendJson(res, 401, { error: 'Unauthorized.' });
+      }
       const id = decodeURIComponent(pathname.replace('/api/travelers/', ''));
-      const patch = await parseBody(req);
       const idx = db.travelers.findIndex((t) => t.id === id || t.email === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Traveler not found.' });
-      const { passwordHash: _drop, ...safePatch } = patch;
+      if (auth.role === 'traveler' && db.travelers[idx].id !== auth.sub) {
+        return sendJson(res, 403, { error: 'Forbidden.' });
+      }
+      const patch = await parseBody(req);
+      const { passwordHash: _p, verificationCodeHash: _v, status: patchStatus, ...safePatch } = patch;
+      if (auth.role === 'admin' && patchStatus) safePatch.status = patchStatus;
       db.travelers[idx] = { ...db.travelers[idx], ...safePatch };
       writeDb(db, 'travelers');
-      return sendJson(res, 200, { user: sanitizeUser(db.travelers[idx]) });
+      return sendJson(res, 200, { user: sanitizeAccount(db.travelers[idx]) });
     }
 
-    // ---------------- PROVIDER PATCHES ----------------
     if (req.method === 'PATCH' && pathname.startsWith('/api/providers/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || !['provider', 'admin'].includes(auth.role)) {
+        return sendJson(res, 401, { error: 'Unauthorized.' });
+      }
       const id = pathname.replace('/api/providers/', '');
-      const patch = await parseBody(req);
       const idx = db.providers.findIndex((p) => p.id === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Provider not found.' });
-      const { passwordHash: _drop, ...safePatch } = patch;
+      if (auth.role === 'provider' && db.providers[idx].id !== auth.sub) {
+        return sendJson(res, 403, { error: 'Forbidden.' });
+      }
+      const patch = await parseBody(req);
+      const { passwordHash: _p, verificationCodeHash: _v, status: patchStatus, ...safePatch } = patch;
+      if (auth.role === 'admin' && patchStatus) safePatch.status = patchStatus;
       db.providers[idx] = { ...db.providers[idx], ...safePatch };
       writeDb(db, 'providers');
-      return sendJson(res, 200, { operator: sanitizeUser(db.providers[idx]) });
+      return sendJson(res, 200, { operator: sanitizeAccount(db.providers[idx]) });
     }
 
-    // ---------------- FLEET REGISTRATION ----------------
     if (req.method === 'POST' && pathname === '/api/fleet') {
-      const body = await parseBody(req);
-      const provider = db.providers.find((p) => p.id === body.providerId);
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'provider' || !auth.verified) {
+        return sendJson(res, 401, { error: 'Verified operator authorization required.' });
+      }
+      const provider = db.providers.find((p) => p.id === auth.sub);
       if (!provider) return sendJson(res, 404, { error: 'Operator not found.' });
+      const body = await parseBody(req);
       const plateNumber = String(body.plateNumber || '').trim().toUpperCase();
       const brandName = String(body.brandName || '').trim();
       const terminal = String(body.terminal || '').trim();
@@ -596,9 +1275,7 @@ const server = http.createServer(async (req, res) => {
       const driverPhone = String(body.driverPhone || '').trim();
 
       if (!plateNumber || !brandName || !terminal || !state || !driverName || !driverPhone) {
-        return sendJson(res, 400, {
-          error: 'Plate number, brand name, bus terminal, state, driver name, and driver phone are required.',
-        });
+        return sendJson(res, 400, { error: 'All vehicle & driver fields are required.' });
       }
       if (db.fleet.some((f) => f.plateNumber === plateNumber)) {
         return sendJson(res, 409, { error: `Vehicle ${plateNumber} is already registered.` });
@@ -625,30 +1302,32 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/fleet/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'provider') return sendJson(res, 401, { error: 'Unauthorized.' });
       const id = pathname.replace('/api/fleet/', '');
-      const patch = await parseBody(req);
-      const idx = db.fleet.findIndex((f) => f.id === id);
+      const idx = db.fleet.findIndex((f) => f.id === id && f.providerId === auth.sub);
       if (idx === -1) return sendJson(res, 404, { error: 'Vehicle not found.' });
+      const patch = await parseBody(req);
       db.fleet[idx] = { ...db.fleet[idx], ...patch };
       writeDb(db, 'fleet');
       return sendJson(res, 200, { vehicle: db.fleet[idx] });
     }
 
-    // ---------------- DISPATCH / SCHEDULES ----------------
     if (req.method === 'POST' && pathname === '/api/schedules') {
-      const body = await parseBody(req);
-      const vehicle = db.fleet.find((f) => f.id === body.fleetId && f.providerId === body.providerId);
-      if (!vehicle) {
-        return sendJson(res, 404, { error: 'Please select a registered fleet vehicle first.' });
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'provider' || !auth.verified) {
+        return sendJson(res, 401, { error: 'Verified operator authorization required.' });
       }
-      const provider = db.providers.find((p) => p.id === body.providerId);
+      const body = await parseBody(req);
+      const vehicle = db.fleet.find((f) => f.id === body.fleetId && f.providerId === auth.sub);
+      if (!vehicle) return sendJson(res, 404, { error: 'Select a registered fleet vehicle first.' });
+      const provider = db.providers.find((p) => p.id === auth.sub);
       const driverName = String(body.driverName || '').trim();
       const driverPhone = String(body.driverPhone || '').trim();
       if (!driverName || !driverPhone) {
         return sendJson(res, 400, { error: 'Driver name and phone number are required for dispatch.' });
       }
 
-      // Enforce immutable fleet attributes (plateNumber, brandName, terminal, state) from fleet registration
       const schedule = {
         id: `sch-${Date.now()}`,
         providerId: vehicle.providerId,
@@ -680,45 +1359,61 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/schedules/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'provider') return sendJson(res, 401, { error: 'Unauthorized.' });
       const id = pathname.replace('/api/schedules/', '');
-      const patch = await parseBody(req);
-      const idx = db.schedules.findIndex((s) => s.id === id);
+      const idx = db.schedules.findIndex((s) => s.id === id && s.providerId === auth.sub);
       if (idx === -1) return sendJson(res, 404, { error: 'Schedule not found.' });
-      // Never allow mutating locked plateNumber on an existing dispatch
+      const patch = await parseBody(req);
       const { plateNumber: _locked, ...safePatch } = patch;
       db.schedules[idx] = { ...db.schedules[idx], ...safePatch };
       writeDb(db, 'schedules');
       return sendJson(res, 200, { schedule: db.schedules[idx] });
     }
 
-    // ---------------- TRIPS ----------------
     if (req.method === 'POST' && pathname === '/api/trips') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'traveler' || !auth.verified) {
+        return sendJson(res, 401, { error: 'Verified traveler authorization required.' });
+      }
       const body = await parseBody(req);
-      const trip = { ...body, id: body.id || `trip-${Date.now()}`, createdAt: new Date().toISOString() };
+      const trip = {
+        ...body,
+        userId: auth.sub,
+        id: `trip-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+      };
       db.trips.unshift(trip);
       writeDb(db, 'trips');
       return sendJson(res, 201, { trip });
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/trips/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'traveler') return sendJson(res, 401, { error: 'Unauthorized.' });
       const id = pathname.replace('/api/trips/', '');
-      const patch = await parseBody(req);
-      const idx = db.trips.findIndex((t) => t.id === id);
+      const idx = db.trips.findIndex((t) => t.id === id && t.userId === auth.sub);
       if (idx === -1) return sendJson(res, 404, { error: 'Trip not found.' });
+      const patch = await parseBody(req);
       db.trips[idx] = { ...db.trips[idx], ...patch };
       writeDb(db, 'trips');
       return sendJson(res, 200, { trip: db.trips[idx] });
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/trips/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'traveler') return sendJson(res, 401, { error: 'Unauthorized.' });
       const id = pathname.replace('/api/trips/', '');
-      db.trips = db.trips.filter((t) => t.id !== id);
+      db.trips = db.trips.filter((t) => !(t.id === id && t.userId === auth.sub));
       writeDb(db, 'trips');
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---------------- BOOKINGS ----------------
     if (req.method === 'POST' && pathname === '/api/bookings') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'traveler' || !auth.verified) {
+        return sendJson(res, 401, { error: 'Verified traveler authorization required.' });
+      }
       const body = await parseBody(req);
       const schedule = db.schedules.find((s) => s.id === body.scheduleId);
       if (!schedule) return sendJson(res, 404, { error: 'Dispatched bus schedule not found.' });
@@ -733,7 +1428,7 @@ const server = http.createServer(async (req, res) => {
       const receiptNumber = `RCP-${Date.now().toString().slice(-6)}`;
       const booking = {
         id: `bk-${Date.now()}`,
-        userId: body.userId,
+        userId: auth.sub,
         tripId: body.tripId,
         scheduleId: schedule.id,
         providerId: schedule.providerId,
@@ -763,7 +1458,7 @@ const server = http.createServer(async (req, res) => {
       db.bookings.unshift(booking);
 
       if (body.tripId) {
-        const tIdx = db.trips.findIndex((t) => t.id === body.tripId);
+        const tIdx = db.trips.findIndex((t) => t.id === body.tripId && t.userId === auth.sub);
         if (tIdx !== -1) {
           db.trips[tIdx] = {
             ...db.trips[tIdx],
@@ -780,13 +1475,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/bookings/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || !['traveler', 'provider'].includes(auth.role)) {
+        return sendJson(res, 401, { error: 'Unauthorized.' });
+      }
       const id = pathname.replace('/api/bookings/', '');
-      const patch = await parseBody(req);
       const idx = db.bookings.findIndex((b) => b.id === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Booking not found.' });
       const prev = db.bookings[idx];
-      db.bookings[idx] = { ...prev, ...patch };
+      if (auth.role === 'traveler' && prev.userId !== auth.sub) return sendJson(res, 403, { error: 'Forbidden.' });
+      if (auth.role === 'provider' && prev.providerId !== auth.sub) return sendJson(res, 403, { error: 'Forbidden.' });
 
+      const patch = await parseBody(req);
+      db.bookings[idx] = { ...prev, ...patch };
       if (patch.status === 'Cancelled' && prev.scheduleId) {
         const sch = db.schedules.find((s) => s.id === prev.scheduleId);
         if (sch) {
@@ -798,8 +1499,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { booking: db.bookings[idx] });
     }
 
-    // ---------------- ALERTS ----------------
     if (req.method === 'POST' && pathname === '/api/alerts') {
+      const auth = extractAuth(req, url);
+      if (!auth || !['admin', 'traveler'].includes(auth.role)) {
+        return sendJson(res, 401, { error: 'Authentication required.' });
+      }
       const body = await parseBody(req);
       const alert = {
         id: `alt-${Date.now()}`,
@@ -809,9 +1513,7 @@ const server = http.createServer(async (req, res) => {
         corridor: body.corridor,
         body: body.body,
         status: 'Published',
-        time: 'Just now',
-        timeAgo: 'Just now',
-        readBy: [],
+        timeAgo: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         createdAt: new Date().toISOString(),
       };
       db.alerts.unshift(alert);
@@ -820,24 +1522,29 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/alerts/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const id = pathname.replace('/api/alerts/', '');
-      const patch = await parseBody(req);
       const idx = db.alerts.findIndex((a) => a.id === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Alert not found.' });
+      const patch = await parseBody(req);
       db.alerts[idx] = { ...db.alerts[idx], ...patch };
       writeDb(db, 'alerts');
       return sendJson(res, 200, { alert: db.alerts[idx] });
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/alerts/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const id = pathname.replace('/api/alerts/', '');
       db.alerts = db.alerts.filter((a) => a.id !== id);
       writeDb(db, 'alerts');
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---------------- CONTENT CMS ----------------
     if (req.method === 'POST' && pathname === '/api/content') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const body = await parseBody(req);
       const item = {
         id: `cnt-${Date.now()}`,
@@ -845,7 +1552,7 @@ const server = http.createServer(async (req, res) => {
         category: body.category || 'Editorial Guide',
         corridor: body.corridor || 'Nigeria',
         published: body.published ?? true,
-        updatedAt: 'Today',
+        updatedAt: new Date().toLocaleDateString(),
         image: body.image || '/images/content/lagos-waterfront-cover.jpg',
         excerpt: body.excerpt || '',
       };
@@ -855,24 +1562,29 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'PATCH' && pathname.startsWith('/api/content/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const id = pathname.replace('/api/content/', '');
-      const patch = await parseBody(req);
       const idx = db.content.findIndex((c) => c.id === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Content item not found.' });
+      const patch = await parseBody(req);
       db.content[idx] = { ...db.content[idx], ...patch };
       writeDb(db, 'content');
       return sendJson(res, 200, { item: db.content[idx] });
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/content/')) {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const id = pathname.replace('/api/content/', '');
       db.content = db.content.filter((c) => c.id !== id);
       writeDb(db, 'content');
       return sendJson(res, 200, { ok: true });
     }
 
-    // ---------------- FLAGS ----------------
     if (req.method === 'PATCH' && pathname === '/api/flags') {
+      const auth = extractAuth(req, url);
+      if (!auth || auth.role !== 'admin') return sendJson(res, 403, { error: 'Admin authorization required.' });
       const patch = await parseBody(req);
       db.flags = { ...db.flags, ...patch };
       writeDb(db, 'flags');
@@ -886,5 +1598,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`TravelSense Shared Sync API listening on http://localhost:${PORT}`);
+  console.log(`TravelSense API listening on http://localhost:${PORT}`);
 });

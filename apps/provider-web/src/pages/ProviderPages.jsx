@@ -9,7 +9,6 @@ import {
   Search,
   CheckCircle2,
   Navigation,
-  ShieldCheck,
   Lock,
   AlertCircle,
   ArrowRight,
@@ -17,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useProvider } from '../context/ProviderContext';
 import { ProviderShell } from '../components/ProviderShell';
-import { NIGERIAN_CITIES, NIGERIAN_STATES } from '../data/mockData';
+import { NIGERIAN_CITIES, NIGERIAN_STATES } from '../data/nigeriaLocations';
 
 export function ProviderOverviewPage() {
   const { schedules, bookings, fleet, settlements } = useProvider();
@@ -1005,142 +1004,5 @@ export function ProviderSupportPage() {
         </button>
       </form>
     </ProviderShell>
-  );
-}
-
-export function ProviderAuthPage({ mode = 'login' }) {
-  const { login, registerOperator } = useProvider();
-  const navigate = useNavigate();
-
-  const [companyName, setCompanyName] = useState('');
-  const [managerName, setManagerName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [hub, setHub] = useState('');
-  const [state, setState] = useState('Lagos');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setSubmitting(true);
-    try {
-      if (mode === 'register') {
-        await registerOperator({ companyName, managerName, email, phone, hub, state, password });
-      } else {
-        await login(email, password);
-      }
-      navigate('/');
-    } catch (err) {
-      setError(err.message || 'Authentication failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="min-h-dvh bg-[#F5F7FB] flex items-center justify-center p-4">
-      <div className="max-w-md w-full rounded-3xl bg-white border border-[#DDE4F0] shadow-xl p-8 space-y-5">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#082052] text-white flex items-center justify-center">
-            <Navigation className="w-5 h-5 fill-current" />
-          </div>
-          <div>
-            <h1 className="text-xl font-extrabold text-[#0C1A3A]">
-              {mode === 'register' ? 'Register Bus Operator' : 'Provider Console Login'}
-            </h1>
-            <p className="text-xs text-[#4B5B7C]">Synced live with TravelSense Admin &amp; Travelers</p>
-          </div>
-        </div>
-
-        {error && (
-          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-[#B3261E] flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {mode === 'register' && (
-            <>
-              <div>
-                <label htmlFor="pv-co" className="block text-xs font-bold mb-1">Operator / Company Name *</label>
-                <input id="pv-co" type="text" required placeholder="e.g. Peace Mass Transit" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2 text-sm" />
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label htmlFor="pv-mgr" className="block text-xs font-bold mb-1">Manager Name *</label>
-                  <input id="pv-mgr" type="text" required placeholder="Babatunde Bakare" value={managerName} onChange={(e) => setManagerName(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label htmlFor="pv-ph" className="block text-xs font-bold mb-1">Phone *</label>
-                  <input id="pv-ph" type="tel" required placeholder="+234 80..." value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3 py-2 text-sm" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label htmlFor="pv-hub" className="block text-xs font-bold mb-1">Main Bus Terminal *</label>
-                  <input id="pv-hub" type="text" required placeholder="Jibowu Terminal" value={hub} onChange={(e) => setHub(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3 py-2 text-sm" />
-                </div>
-                <div>
-                  <label htmlFor="pv-state" className="block text-xs font-bold mb-1">State *</label>
-                  <select id="pv-state" value={state} onChange={(e) => setState(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3 py-2 text-sm bg-white">
-                    {NIGERIAN_STATES.map((st) => <option key={st} value={st}>{st}</option>)}
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
-
-          <div>
-            <label htmlFor="prov-email" className="block text-xs font-bold mb-1">Operator email *</label>
-            <input
-              id="prov-email"
-              type="email"
-              required
-              placeholder="dispatch@operator.ng"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="prov-pw" className="block text-xs font-bold mb-1">Password (6+ chars) *</label>
-            <input
-              id="prov-pw"
-              type="password"
-              required
-              minLength={6}
-              placeholder="Enter password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full py-3 rounded-xl bg-[#082052] text-white text-sm font-bold hover:bg-[#014BAA] cursor-pointer disabled:opacity-60"
-          >
-            {submitting
-              ? 'Please wait...'
-              : mode === 'register'
-              ? 'Register Operator & Enter'
-              : 'Sign in to Dispatch'}
-          </button>
-        </form>
-
-        <div className="pt-3 border-t border-[#DDE4F0] flex items-center justify-between text-xs text-[#4B5B7C]">
-          <span className="inline-flex items-center gap-1 text-[#0F7855] font-semibold">
-            <ShieldCheck className="w-4 h-4" /> Real Auth Active
-          </span>
-          <Link to={mode === 'register' ? '/login' : '/register'} className="font-bold text-[#014BAA] hover:underline">
-            {mode === 'register' ? 'Existing operator? Sign in' : 'Enroll new operator'}
-          </Link>
-        </div>
-      </div>
-    </div>
   );
 }

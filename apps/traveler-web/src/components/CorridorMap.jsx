@@ -1,10 +1,8 @@
 import { useState } from 'react';
-import { CloudRain, AlertTriangle, CheckCircle2, MapPin, Fuel } from 'lucide-react';
+import { CloudRain, AlertTriangle, CheckCircle2, MapPin, Wind } from 'lucide-react';
 
 /**
- * Interactive Corridor Waypoint Map.
- * Built behind a provider-agnostic CorridorMapAdapter interface so Google Maps
- * JS API can be plugged in once API credentials and backend telemetry are wired.
+ * Interactive Corridor Waypoint Map powered by live corridor telemetry.
  */
 export function CorridorMap({
   corridor,
@@ -238,8 +236,8 @@ export function CorridorMap({
               {activeWp.weather}
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F7FB] px-2.5 py-1.5 font-medium border border-[#DDE4F0]">
-              <Fuel className="w-3.5 h-3.5 text-[#0F7855]" aria-hidden="true" />
-              {activeWp.restStop}
+              <Wind className="w-3.5 h-3.5 text-[#0F7855]" aria-hidden="true" />
+              {activeWp.rainChance ?? 0}% rain · {activeWp.windKmh ?? 0} km/h
             </span>
           </div>
         </div>

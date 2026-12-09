@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { getCorridorProfile } from '../data/mockData';
+import { useLiveCorridor } from '../hooks/useLiveCorridor';
 import { CorridorMap } from '../components/CorridorMap';
 import { Modal } from '../components/Modal';
 
@@ -21,9 +21,9 @@ export function ActiveTripPage() {
   const [arriveOpen, setArriveOpen] = useState(false);
 
   const trip = trips.find((t) => t.id === id);
+  const { corridor } = useLiveCorridor(trip?.origin, trip?.destination);
   if (!trip) return null;
 
-  const corridor = getCorridorProfile(trip.origin, trip.destination);
   const progress = trip.liveProgress || 28;
 
   return (

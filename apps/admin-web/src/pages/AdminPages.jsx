@@ -13,10 +13,11 @@ import {
   ArrowLeft,
   AlertCircle,
   Lock,
+  RefreshCw,
 } from 'lucide-react';
 import { useAdmin } from '../context/AdminContext';
 import { AdminShell } from '../components/AdminShell';
-import { ADMIN_ROLES } from '../data/mockData';
+import { ADMIN_ROLES } from '../data/nigeriaLocations';
 
 export function AdminDashboardPage() {
   const { users, providers, fleet, schedules, platformTrips, bookings, alerts } = useAdmin();
@@ -81,7 +82,7 @@ export function AdminDashboardPage() {
 
             {recentFeed.length === 0 ? (
               <div className="rounded-2xl bg-[#F5F7FB] border border-dashed border-[#DDE4F0] p-8 text-center text-xs text-[#4B5B7C]">
-                Clean database state. Register a Traveler on localhost:5173 or an Operator &amp; Fleet on localhost:5174 to see live sync events here.
+                No traveler registrations, operator accounts, or bus dispatches recorded yet.
               </div>
             ) : (
               <div className="divide-y divide-[#DDE4F0]">
@@ -165,7 +166,7 @@ export function AdminUsersPage() {
       <div className="rounded-3xl bg-white border border-[#DDE4F0] overflow-hidden">
         {users.length === 0 ? (
           <div className="p-10 text-center text-sm text-[#4B5B7C]">
-            No travelers have signed up yet. Complete Sign Up on the Traveler Portal (localhost:5173) to verify real user sync.
+            No travelers have signed up yet. Complete Sign Up on the Traveler Portal to view live user profiles here.
           </div>
         ) : (
           <div className="ts-table-wrapper p-4 sm:p-0" tabIndex="0" role="region" aria-label="Traveler directory">
@@ -287,7 +288,7 @@ export function AdminOperatorsPage() {
           <h2 className="text-base font-extrabold text-[#0C1A3A]">Registered Bus Operators ({providers.length})</h2>
           {providers.length === 0 ? (
             <p className="text-xs text-[#4B5B7C]">
-              No bus operators registered yet. Register an operator on Provider Portal (localhost:5174).
+              No bus operators registered yet. Enrolled operators from the Provider Console appear here automatically.
             </p>
           ) : (
             <div className="grid md:grid-cols-2 gap-4">
@@ -735,7 +736,7 @@ export function AdminSettingsPage() {
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-xs font-bold text-[#B3261E] hover:bg-red-100 cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Wipe all accounts &amp; database (Clean Auth Test Reset)
+          Reset All Platform Data
         </button>
       </div>
     </AdminShell>
@@ -759,10 +760,15 @@ export function AdminAuthPage({ mode = 'login' }) {
     try {
       if (mode === 'register') {
         await registerAdmin({ name, role, email, password });
+        navigate('/verify');
       } else {
-        await login(email, password);
+        const res = await login(email, password);
+        if (res.verificationRequired) {
+          navigate('/verify');
+        } else {
+          navigate('/');
+        }
       }
-      navigate('/');
     } catch (err) {
       setError(err.message || 'Authentication failed');
     } finally {
@@ -781,7 +787,7 @@ export function AdminAuthPage({ mode = 'login' }) {
             <h1 className="text-xl font-extrabold text-[#0C1A3A]">
               {mode === 'register' ? 'Register Admin Account' : 'Admin Console Sign In'}
             </h1>
-            <p className="text-xs text-[#4B5B7C]">TravelSense Governance &amp; Cross-Portal Monitor</p>
+            <p className="text-xs text-[#4B5B7C]">TravelSense Governance &amp; Safety Operations</p>
           </div>
         </div>
 
@@ -813,8 +819,20 @@ export function AdminAuthPage({ mode = 'login' }) {
             <input id="adm-email" type="email" required placeholder="admin@travelsense.ng" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm" />
           </div>
           <div>
-            <label htmlFor="adm-pw" className="block text-xs font-bold mb-1">Password (6+ chars) *</label>
-            <input id="adm-pw" type="password" required minLength={6} placeholder="Enter password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm" />
+            <label htmlFor="adm-pw" className="block text-xs font-bold mb-1">
+              Password {mode === 'register' ? '(8+ chars, upper, lower, number)' : ''} *
+            </label>
+            <input
+              id="adm-pw"
+              type="password"
+              required
+              minLength={8}
+              pattern={mode === 'register' ? '(?=.*\\d)(?=.*[a-z])(?=.*[A-Z]).{8,}' : undefined}
+              placeholder="Enter password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
+            />
           </div>
           <button
             type="submit"
@@ -824,17 +842,99 @@ export function AdminAuthPage({ mode = 'login' }) {
             {submitting
               ? 'Authenticating...'
               : mode === 'register'
-              ? 'Create Admin & Sign In'
+              ? 'Register Admin Account'
               : 'Sign in to Admin Console'}
           </button>
         </form>
 
         <p className="text-center text-xs text-[#4B5B7C]">
-          {mode === 'register' ? 'Already have an admin account?' : 'Need an admin account for testing?'}{' '}
+          {mode === 'register' ? 'Already have an admin account?' : 'Need an administrator account?'}{' '}
           <Link to={mode === 'register' ? '/login' : '/register'} className="font-bold text-[#014BAA] hover:underline">
             {mode === 'register' ? 'Sign in' : 'Create Admin Account'}
           </Link>
         </p>
+      </div>
+    </div>
+  );
+}
+
+export function AdminVerifyPage() {
+  const { currentAdmin, verifyCode, resendOtp } = useAdmin();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState(currentAdmin.email || '');
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await verifyCode(email || currentAdmin.email, code);
+      navigate('/');
+    } catch (err) {
+      setError(err.message || 'Verification failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-dvh bg-[#F5F7FB] flex items-center justify-center p-4">
+      <div className="max-w-md w-full rounded-3xl bg-white border border-[#DDE4F0] shadow-xl p-8 space-y-5">
+        <h1 className="text-xl font-extrabold text-[#0C1A3A]">Verify Admin Email</h1>
+        <p className="text-xs text-[#4B5B7C]">
+          Enter the 6-digit verification code sent to {email || 'your admin email'}.
+        </p>
+        {error && (
+          <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-[#B3261E]">
+            {error}
+          </div>
+        )}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {!currentAdmin.email && (
+            <input
+              type="email"
+              required
+              placeholder="Admin email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
+            />
+          )}
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            required
+            placeholder="000000"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            className="w-full text-center tracking-[0.45em] font-extrabold text-xl rounded-xl border border-[#DDE4F0] py-3"
+          />
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3 rounded-xl bg-[#082052] text-white text-sm font-bold hover:bg-[#014BAA] cursor-pointer"
+          >
+            {submitting ? 'Verifying...' : 'Verify & Open Console'}
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setError('');
+              try {
+                await resendOtp(email || currentAdmin.email);
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#014BAA] cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Resend Code
+          </button>
+        </form>
       </div>
     </div>
   );

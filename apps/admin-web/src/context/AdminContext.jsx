@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 const API_BASE = 'http://localhost:4000';
-const SESSION_KEY = 'ts_admin_session_v2';
+const SESSION_KEY = 'ts_admin_session_v3';
 
 const AdminContext = createContext(null);
 
 function loadSession() {
   try {
     localStorage.removeItem('ts_admin_app_v1');
+    localStorage.removeItem('ts_admin_session_v2');
     const raw = localStorage.getItem(SESSION_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -15,14 +16,19 @@ function loadSession() {
   }
 }
 
-async function apiRequest(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+async function apiRequest(path, options = {}, token = '') {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -58,25 +64,37 @@ export function AdminProvider({ children }) {
     }
   }, []);
 
-  const syncFromServer = useCallback(async () => {
-    try {
-      const data = await apiRequest('/api/state/admin');
-      setAdmins(data.admins || []);
-      setUsers(data.users || []);
-      setProviders(data.providers || []);
-      setFleet(data.fleet || []);
-      setSchedules(data.schedules || []);
-      setPlatformTrips(data.trips || []);
-      setBookings(data.bookings || []);
-      setAlerts(data.alerts || []);
-      setContent(data.content || []);
-      setFlags(data.flags || {});
-    } catch {
-      // Keep UI responsive if API temporarily unavailable
-    }
-  }, []);
+  const sessionToken = session?.token || '';
+  const isVerified = Boolean(currentAdmin?.verified);
+
+  const syncFromServer = useCallback(
+    async (explicitToken) => {
+      const tok = explicitToken ?? sessionToken;
+      if (!tok) return;
+      try {
+        const data = await apiRequest('/api/state/admin', {}, tok);
+        setAdmins(data.admins || []);
+        setUsers(data.users || []);
+        setProviders(data.providers || []);
+        setFleet(data.fleet || []);
+        setSchedules(data.schedules || []);
+        setPlatformTrips(data.trips || []);
+        setBookings(data.bookings || []);
+        setAlerts(data.alerts || []);
+        setContent(data.content || []);
+        setFlags(data.flags || {});
+      } catch (err) {
+        if (err.status === 401) {
+          persistSession(null);
+          setCurrentAdmin(null);
+        }
+      }
+    },
+    [sessionToken, persistSession]
+  );
 
   useEffect(() => {
+    if (!sessionToken || !isVerified) return undefined;
     const t = setTimeout(() => {
       syncFromServer();
     }, 0);
@@ -86,7 +104,7 @@ export function AdminProvider({ children }) {
       clearTimeout(t);
       ev.close();
     };
-  }, [syncFromServer]);
+  }, [sessionToken, isVerified, syncFromServer]);
 
   const registerAdmin = async (payload) => {
     const data = await apiRequest('/api/auth/admin/register', {
@@ -96,22 +114,52 @@ export function AdminProvider({ children }) {
     const nextSess = { token: data.token, admin: data.admin };
     persistSession(nextSess);
     setCurrentAdmin(data.admin);
-    await syncFromServer();
-    showToast(`Registered admin ${data.admin.name}`);
+    showToast('Admin created — email verification required');
     return data.admin;
   };
 
-  const login = async (email, password) => {
-    const data = await apiRequest('/api/auth/admin/login', {
+  const verifyCode = async (email, code) => {
+    const data = await apiRequest('/api/auth/verify', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, role: 'admin', code }),
     });
-    const nextSess = { token: data.token, admin: data.admin };
+    const nextSess = { token: data.token, admin: data.account };
     persistSession(nextSess);
-    setCurrentAdmin(data.admin);
-    await syncFromServer();
-    showToast(`Signed in as ${data.admin.name}`);
-    return data.admin;
+    setCurrentAdmin(data.account);
+    await syncFromServer(data.token);
+    showToast('Admin email verified');
+    return data.account;
+  };
+
+  const resendOtp = async (email) => {
+    const data = await apiRequest('/api/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, role: 'admin' }),
+    });
+    showToast(data.message || 'Verification code resent');
+    return data;
+  };
+
+  const login = async (email, password) => {
+    try {
+      const data = await apiRequest('/api/auth/admin/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      const nextSess = { token: data.token, admin: data.admin };
+      persistSession(nextSess);
+      setCurrentAdmin(data.admin);
+      await syncFromServer(data.token);
+      showToast(`Signed in as ${data.admin.name}`);
+      return { admin: data.admin, verificationRequired: false };
+    } catch (err) {
+      if (err.data?.verificationRequired && err.data?.admin) {
+        persistSession({ token: err.data.token, admin: err.data.admin });
+        setCurrentAdmin(err.data.admin);
+        return { admin: err.data.admin, verificationRequired: true };
+      }
+      throw err;
+    }
   };
 
   const logout = () => {
@@ -124,10 +172,11 @@ export function AdminProvider({ children }) {
     const target = users.find((u) => u.id === userIdOrEmail || u.email === userIdOrEmail);
     if (!target) return;
     const nextStatus = target.status === 'Active' ? 'Suspended' : 'Active';
-    await apiRequest(`/api/travelers/${target.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: nextStatus }),
-    });
+    await apiRequest(
+      `/api/travelers/${target.id}`,
+      { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) },
+      sessionToken
+    );
     await syncFromServer();
     showToast(`${target.name} is now ${nextStatus}`);
   };
@@ -136,34 +185,37 @@ export function AdminProvider({ children }) {
     const target = providers.find((p) => p.id === providerId);
     if (!target) return;
     const nextStatus = target.status === 'Active' ? 'Suspended' : 'Active';
-    await apiRequest(`/api/providers/${target.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: nextStatus }),
-    });
+    await apiRequest(
+      `/api/providers/${target.id}`,
+      { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) },
+      sessionToken
+    );
     await syncFromServer();
     showToast(`${target.name} marked ${nextStatus}`);
   };
 
   const addAlert = async (payload) => {
-    await apiRequest('/api/alerts', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    await apiRequest(
+      '/api/alerts',
+      { method: 'POST', body: JSON.stringify(payload) },
+      sessionToken
+    );
     await syncFromServer();
-    showToast(`Published ${payload.severity} alert live to Travelers`);
+    showToast(`Published ${payload.severity} alert`);
   };
 
   const resolveAlert = async (id) => {
-    await apiRequest(`/api/alerts/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'Resolved' }),
-    });
+    await apiRequest(
+      `/api/alerts/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ status: 'Resolved' }) },
+      sessionToken
+    );
     await syncFromServer();
     showToast('Marked alert as resolved', 'info');
   };
 
   const deleteAlert = async (id) => {
-    await apiRequest(`/api/alerts/${id}`, { method: 'DELETE' });
+    await apiRequest(`/api/alerts/${id}`, { method: 'DELETE' }, sessionToken);
     await syncFromServer();
     showToast('Alert removed', 'info');
   };
@@ -171,43 +223,45 @@ export function AdminProvider({ children }) {
   const toggleContentPublish = async (id) => {
     const item = content.find((c) => c.id === id);
     if (!item) return;
-    await apiRequest(`/api/content/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ published: !item.published }),
-    });
+    await apiRequest(
+      `/api/content/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ published: !item.published }) },
+      sessionToken
+    );
     await syncFromServer();
     showToast('Updated guide publish state');
   };
 
   const addContent = async (payload) => {
-    await apiRequest('/api/content', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    await apiRequest(
+      '/api/content',
+      { method: 'POST', body: JSON.stringify(payload) },
+      sessionToken
+    );
     await syncFromServer();
     showToast('Published editorial guide');
   };
 
   const deleteContent = async (id) => {
-    await apiRequest(`/api/content/${id}`, { method: 'DELETE' });
+    await apiRequest(`/api/content/${id}`, { method: 'DELETE' }, sessionToken);
     await syncFromServer();
     showToast('Guide deleted', 'info');
   };
 
   const toggleFlag = async (key) => {
-    await apiRequest('/api/flags', {
-      method: 'PATCH',
-      body: JSON.stringify({ [key]: !flags[key] }),
-    });
+    await apiRequest(
+      '/api/flags',
+      { method: 'PATCH', body: JSON.stringify({ [key]: !flags[key] }) },
+      sessionToken
+    );
     await syncFromServer();
     showToast(`Updated platform flag: ${key}`);
   };
 
   const clearAllData = async () => {
-    await apiRequest('/api/reset', { method: 'POST' });
+    await apiRequest('/api/reset', { method: 'POST' }, sessionToken);
     persistSession(null);
     setCurrentAdmin(null);
-    await syncFromServer();
     showToast('All database records wiped cleanly', 'info');
   };
 
@@ -217,6 +271,7 @@ export function AdminProvider({ children }) {
     <AdminContext.Provider
       value={{
         isAuthenticated,
+        isVerified,
         currentAdmin: currentAdmin || { name: 'Admin', initials: 'AD', role: 'Admin' },
         admins,
         users,
@@ -231,6 +286,8 @@ export function AdminProvider({ children }) {
         toast,
         showToast,
         registerAdmin,
+        verifyCode,
+        resendOtp,
         login,
         logout,
         toggleUserStatus,

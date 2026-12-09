@@ -68,10 +68,6 @@ export function WelcomePage() {
         {/* Right Action Column */}
         <div className="p-8 sm:p-10 flex flex-col justify-center space-y-6">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EBF2FF] px-3 py-1 text-xs font-bold text-[#014BAA]">
-              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-              Traveler Portal
-            </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0C1A3A] mt-3">
               Plan better. Travel smarter.
             </h1>
@@ -106,14 +102,6 @@ export function WelcomePage() {
               <Link to="/terms" className="hover:underline">Terms</Link>
               <Link to="/privacy" className="hover:underline">Privacy</Link>
             </div>
-          </div>
-
-          <div className="rounded-xl bg-[#F5F7FB] border border-[#DDE4F0] p-3 text-xs text-[#4B5B7C] flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5">
-              <MapPin className="w-3.5 h-3.5 text-[#014BAA]" aria-hidden="true" />
-              Provider & Admin Consoles
-            </span>
-            <span className="font-semibold text-[#0C1A3A]">:5174 / :5175</span>
           </div>
         </div>
       </div>

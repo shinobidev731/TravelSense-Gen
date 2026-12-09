@@ -12,12 +12,16 @@ import {
   AdminTripsPage,
   AdminUserDetailPage,
   AdminUsersPage,
+  AdminVerifyPage,
 } from './pages/AdminPages';
 
 function RequireAdminAuth({ children }) {
-  const { isAuthenticated } = useAdmin();
+  const { isAuthenticated, isVerified } = useAdmin();
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+  if (!isVerified) {
+    return <Navigate to="/verify" replace />;
   }
   return children;
 }
@@ -29,6 +33,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<AdminAuthPage mode="login" />} />
           <Route path="/register" element={<AdminAuthPage mode="register" />} />
+          <Route path="/verify" element={<AdminVerifyPage />} />
           <Route path="/" element={<RequireAdminAuth><AdminDashboardPage /></RequireAdminAuth>} />
           <Route path="/users" element={<RequireAdminAuth><AdminUsersPage /></RequireAdminAuth>} />
           <Route path="/users/:email" element={<RequireAdminAuth><AdminUserDetailPage /></RequireAdminAuth>} />

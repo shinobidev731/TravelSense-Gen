@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { getCorridorProfile } from '../data/mockData';
 
 const API_BASE = 'http://localhost:4000';
-const SESSION_KEY = 'ts_traveler_session_v2';
+const SESSION_KEY = 'ts_traveler_session_v3';
 
 const AppContext = createContext(null);
 
 function loadSession() {
   try {
-    localStorage.removeItem('ts_traveler_app_v1'); // Clear legacy demo cache
+    localStorage.removeItem('ts_traveler_app_v1');
+    localStorage.removeItem('ts_traveler_session_v2');
     const raw = localStorage.getItem(SESSION_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -16,14 +16,19 @@ function loadSession() {
   }
 }
 
-async function apiRequest(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+async function apiRequest(path, options = {}, token = '') {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -36,9 +41,9 @@ export function AppProvider({ children }) {
   const [alerts, setAlerts] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [schedules, setSchedules] = useState([]);
-  const [savedPlaceIds, setSavedPlaceIds] = useState([]);
+  const [savedPlaces, setSavedPlaces] = useState([]);
   const [readAlertIds, setReadAlertIds] = useState([]);
-  const [pendingOtpHint, setPendingOtpHint] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [planDrawerState, setPlanDrawerState] = useState({
     open: false,
     prefillDestination: '',
@@ -63,20 +68,15 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const sessionUserId = session?.userId || '';
+  const sessionToken = session?.token || '';
+  const isUserVerified = Boolean(user?.verified);
 
   const syncFromServer = useCallback(
-    async (activeUserId) => {
+    async (explicitToken) => {
+      const tok = explicitToken ?? sessionToken;
+      if (!tok) return;
       try {
-        const uid = activeUserId ?? sessionUserId;
-        const data = await apiRequest(`/api/state/traveler?userId=${encodeURIComponent(uid)}`);
-        if (uid && !data.user) {
-          persistSession(null);
-          setUser(null);
-          setTrips([]);
-          setBookings([]);
-          return;
-        }
+        const data = await apiRequest('/api/state/traveler', {}, tok);
         if (data.user) {
           if (data.user.status === 'Suspended') {
             persistSession(null);
@@ -85,7 +85,7 @@ export function AppProvider({ children }) {
             return;
           }
           setUser(data.user);
-          setSavedPlaceIds(data.user.savedPlaceIds || []);
+          setSavedPlaces(data.user.savedPlaces || []);
         }
         setTrips(data.trips || []);
         setBookings(data.bookings || []);
@@ -96,72 +96,105 @@ export function AppProvider({ children }) {
             read: readAlertIds.includes(a.id),
           }))
         );
-      } catch {
-        // Keep current view if API momentarily unreachable
+        setLastSyncedAt(
+          new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        );
+      } catch (err) {
+        if (err.status === 401) {
+          persistSession(null);
+          setUser(null);
+          setTrips([]);
+          setBookings([]);
+        }
       }
     },
-    [sessionUserId, persistSession, showToast, readAlertIds]
+    [sessionToken, persistSession, showToast, readAlertIds]
   );
 
   useEffect(() => {
+    if (!sessionToken || !isUserVerified) return undefined;
     const t = setTimeout(() => {
       syncFromServer();
     }, 0);
     const ev = new EventSource(`${API_BASE}/api/events`);
-    ev.onmessage = () => {
-      syncFromServer();
-    };
+    ev.onmessage = () => syncFromServer();
     return () => {
       clearTimeout(t);
       ev.close();
     };
-  }, [syncFromServer]);
+  }, [sessionToken, isUserVerified, syncFromServer]);
 
   const signup = async ({ name, email, phone, password, homeCity }) => {
     const data = await apiRequest('/api/auth/traveler/signup', {
       method: 'POST',
       body: JSON.stringify({ name, email, phone, password, homeCity }),
     });
-    const nextSess = { token: data.token, userId: data.user.id, user: data.user };
+    const nextSess = { token: data.token, user: data.user };
     persistSession(nextSess);
     setUser(data.user);
-    setPendingOtpHint(data.verificationCodeHint || '123456');
-    showToast(`Account created! Verification code: ${data.verificationCodeHint}`);
+    showToast('Account created — verify your email to continue');
     return data;
   };
 
   const verifyCode = async (email, code) => {
-    const data = await apiRequest('/api/auth/traveler/verify', {
+    const data = await apiRequest('/api/auth/verify', {
       method: 'POST',
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify({ email, role: 'traveler', code }),
     });
-    setUser(data.user);
-    if (session) {
-      persistSession({ ...session, user: data.user });
-    }
+    const nextSess = { token: data.token, user: data.account };
+    persistSession(nextSess);
+    setUser(data.account);
+    await syncFromServer(data.token);
     showToast('Email verified successfully');
-    return data.user;
+    return data.account;
+  };
+
+  const resendOtp = async (email) => {
+    const data = await apiRequest('/api/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, role: 'traveler' }),
+    });
+    showToast(data.message || 'Verification code resent');
+    return data;
   };
 
   const login = async (email, password) => {
-    const data = await apiRequest('/api/auth/traveler/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    const nextSess = { token: data.token, userId: data.user.id, user: data.user };
-    persistSession(nextSess);
-    setUser(data.user);
-    await syncFromServer(data.user.id);
-    showToast(`Welcome back, ${data.user.firstName}`);
-    return data.user;
+    try {
+      const data = await apiRequest('/api/auth/traveler/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      const nextSess = { token: data.token, user: data.user };
+      persistSession(nextSess);
+      setUser(data.user);
+      await syncFromServer(data.token);
+      showToast(`Welcome back, ${data.user.firstName}`);
+      return { user: data.user, verificationRequired: false };
+    } catch (err) {
+      if (err.data?.verificationRequired && err.data?.user) {
+        persistSession({ token: err.data.token, user: err.data.user });
+        setUser(err.data.user);
+        return { user: err.data.user, verificationRequired: true };
+      }
+      throw err;
+    }
   };
 
-  const resetPassword = async (email, password) => {
+  const forgotPassword = async (email) => {
+    const data = await apiRequest('/api/auth/traveler/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    showToast(data.message || 'Reset code dispatched');
+    return data;
+  };
+
+  const resetPassword = async (email, code, password) => {
     await apiRequest('/api/auth/traveler/reset-password', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, code, password }),
     });
-    showToast('Password updated — log in with your new password');
+    showToast('Password updated — log in with your new credentials');
   };
 
   const logout = () => {
@@ -179,11 +212,13 @@ export function AppProvider({ children }) {
       homeCity: prefsPatch?.defaultOrigin || user.homeCity,
       preferences: { ...user.preferences, ...prefsPatch },
     };
-    const data = await apiRequest(`/api/travelers/${user.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
+    const data = await apiRequest(
+      `/api/travelers/${user.id}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      sessionToken
+    );
     setUser(data.user);
+    persistSession({ token: sessionToken, user: data.user });
     showToast('Traveler workspace ready');
   };
 
@@ -199,11 +234,21 @@ export function AppProvider({ children }) {
     setPlanDrawerState((prev) => ({ ...prev, open: false }));
   };
 
+  const fetchLiveWeather = useCallback(async (city) => {
+    const data = await apiRequest(`/api/weather?city=${encodeURIComponent(city || 'Lagos')}`);
+    return data.weather;
+  }, []);
+
+  const fetchLiveCorridor = useCallback(async (origin, destination) => {
+    const data = await apiRequest(
+      `/api/corridor?origin=${encodeURIComponent(origin || 'Lagos')}&destination=${encodeURIComponent(destination || 'Ibadan')}`
+    );
+    return data.corridor;
+  }, []);
+
   const addTrip = async (payload) => {
     if (!user) return null;
-    const profile = getCorridorProfile(payload.origin, payload.destination);
     const body = {
-      userId: user.id,
       travelerName: user.name,
       travelerEmail: user.email,
       title: payload.title || `${payload.origin} to ${payload.destination}`,
@@ -211,19 +256,19 @@ export function AppProvider({ children }) {
       destination: payload.destination,
       date: payload.date,
       endDate: payload.endDate || payload.date,
-      departureTime: payload.departureTime || profile.recommendedDeparture,
+      departureTime: payload.departureTime || '06:30 AM',
       mode: payload.mode || 'Intercity Coach',
       routeId: payload.routeId || 'rt-main',
-      routeName: payload.routeName || profile.routes[0].name,
+      routeName: payload.routeName || `${payload.origin}–${payload.destination} Highway`,
       travelers: Number(payload.travelers) || 1,
       status: payload.status || 'Planned',
       readiness: payload.status === 'Draft' ? 55 : 82,
       eveningReminder: true,
-      weatherSummary: profile.weatherSummary,
-      safetyLevel: profile.safetyLevel,
+      weatherSummary: payload.weatherSummary || '',
+      safetyLevel: payload.safetyLevel || 'Clear',
       budget: payload.budget || {
         limit: 40000,
-        transport: profile.fareRange.min,
+        transport: 0,
         foodAndStops: 4500,
         accommodation: 15000,
         buffer: 3000,
@@ -231,17 +276,18 @@ export function AppProvider({ children }) {
       checklist: payload.checklist || [
         { id: `chk-${Date.now()}-1`, label: 'Compare morning departures & book seat', done: false },
         { id: `chk-${Date.now()}-2`, label: 'Share itinerary with emergency contact', done: false },
-        { id: `chk-${Date.now()}-3`, label: 'Review corridor weather before bed', done: false },
+        { id: `chk-${Date.now()}-3`, label: 'Review corridor weather before departure', done: false },
       ],
       bookingId: null,
       liveProgress: 0,
       checkIns: [],
       notes: payload.notes || '',
     };
-    const data = await apiRequest('/api/trips', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    const data = await apiRequest(
+      '/api/trips',
+      { method: 'POST', body: JSON.stringify(body) },
+      sessionToken
+    );
     setTrips((prev) => [data.trip, ...prev]);
     showToast(
       data.trip.status === 'Draft'
@@ -252,15 +298,16 @@ export function AppProvider({ children }) {
   };
 
   const updateTrip = async (tripId, patch) => {
-    const data = await apiRequest(`/api/trips/${tripId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
+    const data = await apiRequest(
+      `/api/trips/${tripId}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      sessionToken
+    );
     setTrips((prev) => prev.map((t) => (t.id === tripId ? data.trip : t)));
   };
 
   const deleteTrip = async (tripId) => {
-    await apiRequest(`/api/trips/${tripId}`, { method: 'DELETE' });
+    await apiRequest(`/api/trips/${tripId}`, { method: 'DELETE' }, sessionToken);
     setTrips((prev) => prev.filter((t) => t.id !== tripId));
     showToast('Trip removed from workspace', 'info');
   };
@@ -277,12 +324,12 @@ export function AppProvider({ children }) {
             {
               id: `ci-${Date.now()}`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              location: `${target.origin} Departure Terminal`,
-              note: 'Departed terminal safely',
+              location: `${target.origin} Departure`,
+              note: 'Departed safely',
             },
           ],
     });
-    showToast('Trip is now active — synced to Admin monitor');
+    showToast('Trip is now active');
   };
 
   const addCheckIn = async (tripId, location, note) => {
@@ -295,13 +342,13 @@ export function AppProvider({ children }) {
         {
           id: `ci-${Date.now()}`,
           time,
-          location: location || 'Highway Corridor Check-in',
+          location: location || 'Corridor Check-in',
           note: note || 'Checked in safe',
         },
         ...(target.checkIns || []),
       ],
     });
-    showToast('Safe check-in recorded & synced');
+    showToast('Safe check-in recorded');
   };
 
   const endTrip = async (tripId) => {
@@ -310,27 +357,31 @@ export function AppProvider({ children }) {
       liveProgress: 100,
       readiness: 100,
     });
-    showToast('Welcome! Arrival logged across TravelSense');
+    showToast('Arrival confirmed — thank you for travelling with TravelSense');
   };
 
   const addReview = async (tripId, review) => {
     await updateTrip(tripId, { review });
-    showToast('Thank you for rating your corridor journey');
+    showToast('Thank you for rating your journey');
   };
 
   const addSafetyReport = async ({ corridor, type, description }) => {
-    await apiRequest('/api/alerts', {
-      method: 'POST',
-      body: JSON.stringify({
-        category: 'Safety',
-        severity: 'Caution',
-        title: `Traveler Report: ${type}`,
-        corridor,
-        body: description,
-      }),
-    });
+    await apiRequest(
+      '/api/alerts',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          category: 'Safety',
+          severity: 'Caution',
+          title: `Traveler Report: ${type}`,
+          corridor,
+          body: description,
+        }),
+      },
+      sessionToken
+    );
     await syncFromServer();
-    showToast('Corridor hazard report published live');
+    showToast('Corridor hazard report published');
   };
 
   const createBooking = async ({
@@ -343,32 +394,36 @@ export function AppProvider({ children }) {
     paymentSummary,
     payerName,
   }) => {
-    const data = await apiRequest('/api/bookings', {
-      method: 'POST',
-      body: JSON.stringify({
-        userId: user.id,
-        tripId,
-        scheduleId,
-        seat,
-        passengerName,
-        passengerPhone,
-        paymentMethod,
-        paymentSummary,
-        payerName,
-      }),
-    });
+    const data = await apiRequest(
+      '/api/bookings',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          tripId,
+          scheduleId,
+          seat,
+          passengerName,
+          passengerPhone,
+          paymentMethod,
+          paymentSummary,
+          payerName,
+        }),
+      },
+      sessionToken
+    );
     await syncFromServer();
-    showToast(`E-Ticket ${data.booking.ticketCode} issued & synced to Operator!`);
+    showToast(`Ticket ${data.booking.ticketCode} issued`);
     return data.booking;
   };
 
   const cancelBooking = async (bookingId) => {
-    await apiRequest(`/api/bookings/${bookingId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'Cancelled' }),
-    });
+    await apiRequest(
+      `/api/bookings/${bookingId}`,
+      { method: 'PATCH', body: JSON.stringify({ status: 'Cancelled' }) },
+      sessionToken
+    );
     await syncFromServer();
-    showToast('Booking cancelled and seat released to operator', 'info');
+    showToast('Booking cancelled and seat released', 'info');
   };
 
   const markAlertRead = (alertId) => {
@@ -379,39 +434,43 @@ export function AppProvider({ children }) {
   };
 
   const markAllAlertsRead = () => {
-    const ids = alerts.map((a) => a.id);
-    setReadAlertIds(ids);
+    setReadAlertIds(alerts.map((a) => a.id));
     setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
     showToast('All alerts marked as read');
   };
 
-  const toggleSavePlace = async (placeId) => {
+  const toggleSavePlace = async (place) => {
     if (!user) return;
-    const exists = savedPlaceIds.includes(placeId);
+    const placeObj = typeof place === 'string' ? { id: place, name: place } : place;
+    const exists = savedPlaces.some((p) => p.id === placeObj.id);
     const next = exists
-      ? savedPlaceIds.filter((id) => id !== placeId)
-      : [...savedPlaceIds, placeId];
-    setSavedPlaceIds(next);
-    await apiRequest(`/api/travelers/${user.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ savedPlaceIds: next }),
-    });
-    showToast(exists ? 'Removed from saved places' : 'Saved destination to your list', exists ? 'info' : 'success');
+      ? savedPlaces.filter((p) => p.id !== placeObj.id)
+      : [placeObj, ...savedPlaces];
+    setSavedPlaces(next);
+    await apiRequest(
+      `/api/travelers/${user.id}`,
+      { method: 'PATCH', body: JSON.stringify({ savedPlaces: next }) },
+      sessionToken
+    );
+    showToast(exists ? 'Removed from saved places' : 'Saved location', exists ? 'info' : 'success');
   };
 
   const updateUserProfile = async (patch) => {
     if (!user) return;
-    const data = await apiRequest(`/api/travelers/${user.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
+    const data = await apiRequest(
+      `/api/travelers/${user.id}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      sessionToken
+    );
     setUser(data.user);
-    if (session) persistSession({ ...session, user: data.user });
-    showToast('Account settings updated');
+    persistSession({ token: sessionToken, user: data.user });
+    showToast('Profile settings updated');
   };
 
   const isAuthenticated = Boolean(session?.token && user);
+  const isVerified = Boolean(user?.verified);
   const onboardingCompleted = Boolean(user?.onboardingCompleted);
+  const savedPlaceIds = useMemo(() => savedPlaces.map((p) => p.id), [savedPlaces]);
 
   const unreadAlertsCount = useMemo(
     () => alerts.filter((a) => !a.read).length,
@@ -431,59 +490,68 @@ export function AppProvider({ children }) {
     [trips]
   );
 
-  const value = {
-    isAuthenticated,
-    onboardingCompleted,
-    user: user || {
-      name: '',
-      firstName: '',
-      initials: 'TS',
-      email: '',
-      phone: '',
-      homeCity: 'Lagos',
-      emergencyContacts: [],
-      preferences: {},
-      notificationSettings: {},
-      paymentMethods: [],
-    },
-    trips,
-    alerts,
-    bookings,
-    schedules,
-    savedPlaceIds,
-    unreadAlertsCount,
-    activeTrip,
-    nextUpcomingTrip,
-    pendingOtpHint,
-    planDrawerState,
-    toast,
-    showToast,
-    login,
-    signup,
-    verifyCode,
-    resetPassword,
-    logout,
-    completeOnboarding,
-    openPlanDrawer,
-    closePlanDrawer,
-    addTrip,
-    updateTrip,
-    deleteTrip,
-    startTrip,
-    addCheckIn,
-    endTrip,
-    addReview,
-    addSafetyReport,
-    createBooking,
-    cancelBooking,
-    markAlertRead,
-    markAllAlertsRead,
-    toggleSavePlace,
-    updateUserProfile,
-    syncFromServer,
-  };
-
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider
+      value={{
+        isAuthenticated,
+        isVerified,
+        onboardingCompleted,
+        user: user || {
+          name: '',
+          firstName: '',
+          initials: 'TS',
+          email: '',
+          phone: '',
+          homeCity: 'Lagos',
+          emergencyContacts: [],
+          preferences: {},
+          notificationSettings: {},
+          paymentMethods: [],
+        },
+        trips,
+        alerts,
+        bookings,
+        schedules,
+        savedPlaces,
+        savedPlaceIds,
+        unreadAlertsCount,
+        activeTrip,
+        nextUpcomingTrip,
+        lastSyncedAt,
+        planDrawerState,
+        toast,
+        showToast,
+        login,
+        signup,
+        verifyCode,
+        resendOtp,
+        forgotPassword,
+        resetPassword,
+        logout,
+        completeOnboarding,
+        openPlanDrawer,
+        closePlanDrawer,
+        fetchLiveWeather,
+        fetchLiveCorridor,
+        addTrip,
+        updateTrip,
+        deleteTrip,
+        startTrip,
+        addCheckIn,
+        endTrip,
+        addReview,
+        addSafetyReport,
+        createBooking,
+        cancelBooking,
+        markAlertRead,
+        markAllAlertsRead,
+        toggleSavePlace,
+        updateUserProfile,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
 }
 
 export function useApp() {

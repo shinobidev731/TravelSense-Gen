@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { EXPLORE_PLACES, NIGERIAN_CITIES } from '../data/mockData';
+import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
 
 function BackToProfile() {
   return (
@@ -132,8 +132,8 @@ export function PreferencesPage() {
 }
 
 export function SavedPlacesPage() {
-  const { savedPlaceIds, toggleSavePlace, openPlanDrawer } = useApp();
-  const saved = EXPLORE_PLACES.filter((p) => savedPlaceIds.includes(p.id));
+  const { savedPlaces, toggleSavePlace, openPlanDrawer } = useApp();
+  const saved = savedPlaces || [];
 
   return (
     <TravelerShell pageTitle="Saved Places">
@@ -150,11 +150,25 @@ export function SavedPlacesPage() {
           <div className="grid sm:grid-cols-2 gap-4">
             {saved.map((p) => (
               <div key={p.id} className="rounded-2xl bg-white border border-[#DDE4F0] overflow-hidden">
-                <img src={p.image} alt={p.name} className="h-36 w-full object-cover" />
+                {p.image ? (
+                  <img src={p.image} alt={p.name} className="h-36 w-full object-cover" />
+                ) : (
+                  <div className="h-24 bg-gradient-to-br from-[#082052] to-[#014BAA] p-4 flex items-end justify-between text-white">
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-[11px] font-bold">
+                      {p.category || 'Destination'}
+                    </span>
+                    <span className="text-[11px] text-blue-100 font-semibold">{p.city}</span>
+                  </div>
+                )}
                 <div className="p-4 space-y-3">
                   <div>
                     <h3 className="text-base font-extrabold text-[#0C1A3A]">{p.name}</h3>
-                    <p className="text-xs text-[#4B5B7C]">{p.city}, {p.state}</p>
+                    <p className="text-xs text-[#4B5B7C]">
+                      {p.city}{p.state ? `, ${p.state}` : ''}
+                    </p>
+                    {p.address && (
+                      <p className="text-[11px] text-[#4B5B7C] mt-1 line-clamp-1">{p.address}</p>
+                    )}
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -166,7 +180,7 @@ export function SavedPlacesPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => toggleSavePlace(p.id)}
+                      onClick={() => toggleSavePlace(p)}
                       className="px-3 py-2 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#B3261E] cursor-pointer"
                     >
                       Remove
@@ -253,13 +267,50 @@ export function EmergencyContactsPage() {
 
 export function PaymentMethodsPage() {
   const { user, updateUserProfile } = useApp();
+  const [brand, setBrand] = useState('Mastercard');
+  const [bank, setBank] = useState('');
+  const [cardNumber, setCardNumber] = useState('');
+  const [expiry, setExpiry] = useState('');
+
+  const methods = user.paymentMethods || [];
+
   const setDefault = (id) => {
     updateUserProfile({
-      paymentMethods: (user.paymentMethods || []).map((pm) => ({
+      paymentMethods: methods.map((pm) => ({
         ...pm,
         default: pm.id === id,
       })),
     });
+  };
+
+  const removeCard = (id) => {
+    const remaining = methods.filter((pm) => pm.id !== id);
+    if (remaining.length > 0 && !remaining.some((pm) => pm.default)) {
+      remaining[0] = { ...remaining[0], default: true };
+    }
+    updateUserProfile({ paymentMethods: remaining });
+  };
+
+  const addCard = (e) => {
+    e.preventDefault();
+    const digits = cardNumber.replace(/\D/g, '');
+    if (digits.length < 4 || !bank.trim() || !expiry.trim()) return;
+    const last4 = digits.slice(-4);
+    const next = [
+      ...methods,
+      {
+        id: `pm-${Date.now()}`,
+        brand,
+        bank: bank.trim(),
+        last4,
+        expiry: expiry.trim(),
+        default: methods.length === 0,
+      },
+    ];
+    updateUserProfile({ paymentMethods: next });
+    setBank('');
+    setCardNumber('');
+    setExpiry('');
   };
 
   return (
@@ -268,30 +319,94 @@ export function PaymentMethodsPage() {
         <BackToProfile />
         <div className="rounded-3xl bg-white border border-[#DDE4F0] p-6 space-y-4">
           <h2 className="text-lg font-extrabold text-[#0C1A3A]">Saved Nigerian Cards</h2>
-          {(user.paymentMethods || []).map((pm) => (
-            <div key={pm.id} className="flex items-center justify-between p-4 rounded-2xl border border-[#DDE4F0] bg-[#F5F7FB]">
-              <div className="flex items-center gap-3">
-                <CreditCard className="w-5 h-5 text-[#014BAA]" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-bold text-[#0C1A3A]">{pm.brand} ·••• {pm.last4}</p>
-                  <p className="text-xs text-[#4B5B7C]">{pm.bank} · Expires {pm.expiry}</p>
+          {methods.length === 0 ? (
+            <p className="text-xs text-[#4B5B7C]">
+              No saved cards on file yet. Add a debit card reference below for faster coach checkout.
+            </p>
+          ) : (
+            methods.map((pm) => (
+              <div key={pm.id} className="flex items-center justify-between p-4 rounded-2xl border border-[#DDE4F0] bg-[#F5F7FB]">
+                <div className="flex items-center gap-3">
+                  <CreditCard className="w-5 h-5 text-[#014BAA]" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-bold text-[#0C1A3A]">{pm.brand} ·••• {pm.last4}</p>
+                    <p className="text-xs text-[#4B5B7C]">{pm.bank} · Expires {pm.expiry}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {pm.default ? (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-[#0F7855] border border-emerald-200 text-xs font-bold">
+                      Default
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setDefault(pm.id)}
+                      className="text-xs font-bold text-[#014BAA] hover:underline cursor-pointer"
+                    >
+                      Make default
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeCard(pm.id)}
+                    aria-label={`Remove card ending ${pm.last4}`}
+                    className="p-1.5 rounded-lg text-[#B3261E] hover:bg-red-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
-              {pm.default ? (
-                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-[#0F7855] border border-emerald-200 text-xs font-bold">
-                  Default
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setDefault(pm.id)}
-                  className="text-xs font-bold text-[#014BAA] hover:underline cursor-pointer"
-                >
-                  Make default
-                </button>
-              )}
+            ))
+          )}
+
+          <form onSubmit={addCard} className="pt-4 border-t border-[#DDE4F0] space-y-3">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#4B5B7C]">
+              Add payment card
+            </h3>
+            <div className="grid sm:grid-cols-2 gap-2.5">
+              <select
+                value={brand}
+                onChange={(e) => setBrand(e.target.value)}
+                className="rounded-xl border border-[#DDE4F0] px-3 py-2 text-xs bg-white"
+              >
+                <option value="Mastercard">Mastercard</option>
+                <option value="Verve">Verve</option>
+                <option value="Visa">Visa</option>
+              </select>
+              <input
+                type="text"
+                required
+                placeholder="Issuing bank (e.g. GTBank)"
+                value={bank}
+                onChange={(e) => setBank(e.target.value)}
+                className="rounded-xl border border-[#DDE4F0] px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                required
+                inputMode="numeric"
+                maxLength={19}
+                placeholder="Last 4 or full card digits"
+                value={cardNumber}
+                onChange={(e) => setCardNumber(e.target.value)}
+                className="rounded-xl border border-[#DDE4F0] px-3 py-2 text-xs font-mono"
+              />
+              <input
+                type="text"
+                required
+                maxLength={5}
+                placeholder="MM/YY"
+                value={expiry}
+                onChange={(e) => setExpiry(e.target.value)}
+                className="rounded-xl border border-[#DDE4F0] px-3 py-2 text-xs font-mono"
+              />
             </div>
-          ))}
+            <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#082052] text-white text-xs font-bold cursor-pointer">
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Save card metadata
+            </button>
+          </form>
         </div>
       </div>
     </TravelerShell>
@@ -407,7 +522,7 @@ export function AboutPage() {
             Built for safer, better-timed intercity road travel across Nigerian highway corridors.
           </p>
           <p className="text-xs font-semibold text-[#014BAA]">
-            Google Maps & real-time telemetry integration adapter ready.
+            Live highway routing, real-time weather forecasts, and verified intercity coach dispatch across Nigeria.
           </p>
         </div>
       </div>

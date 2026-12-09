@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Navigation, Eye, EyeOff, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Navigation, Eye, EyeOff, ArrowLeft, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { NIGERIAN_CITIES } from '../data/mockData';
+import { HomeHubSelector } from '../components/HomeHubSelector';
 
 function AuthLayout({ title, subtitle, backTo = '/welcome', children }) {
   return (
@@ -49,8 +49,10 @@ export function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      const signedIn = await login(email, password);
-      if (!signedIn.onboardingCompleted) {
+      const result = await login(email, password);
+      if (result.verificationRequired) {
+        navigate('/verify');
+      } else if (!result.user.onboardingCompleted) {
         navigate('/onboarding/0');
       } else {
         navigate('/home');
@@ -65,7 +67,7 @@ export function LoginPage() {
   return (
     <AuthLayout
       title="Log in to TravelSense"
-      subtitle="Enter the email and password you registered with."
+      subtitle="Enter your registered credentials to access your trips and corridor alerts."
     >
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-[#B3261E] flex items-center gap-2">
@@ -109,7 +111,7 @@ export function LoginPage() {
               id="login-pw"
               type={showPw ? 'text' : 'password'}
               required
-              minLength={6}
+              minLength={8}
               autoComplete="current-password"
               placeholder="Enter your password"
               value={password}
@@ -132,7 +134,7 @@ export function LoginPage() {
           disabled={submitting}
           className="w-full py-3 rounded-xl bg-[#014BAA] text-white font-bold text-sm hover:bg-[#0029FF] transition-colors cursor-pointer disabled:opacity-60"
         >
-          {submitting ? 'Signing in...' : 'Log in'}
+          {submitting ? 'Verifying credentials...' : 'Log in'}
         </button>
       </form>
 
@@ -174,7 +176,7 @@ export function SignUpPage() {
   return (
     <AuthLayout
       title="Create traveler account"
-      subtitle="Register with your details. Your profile syncs live to TravelSense Admin."
+      subtitle="Email verification is required before activating your travel workspace."
     >
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-[#B3261E] flex items-center gap-2">
@@ -214,7 +216,7 @@ export function SignUpPage() {
             className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-4">
           <div>
             <label htmlFor="su-phone" className="block text-xs font-bold text-[#0C1A3A] mb-1">
               Phone number
@@ -230,31 +232,27 @@ export function SignUpPage() {
               className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
             />
           </div>
-          <div>
-            <label htmlFor="su-city" className="block text-xs font-bold text-[#0C1A3A] mb-1">
-              Home city
-            </label>
-            <select
-              id="su-city"
-              value={homeCity}
-              onChange={(e) => setHomeCity(e.target.value)}
-              className="w-full rounded-xl border border-[#DDE4F0] px-3 py-2.5 text-sm bg-white"
-            >
-              {NIGERIAN_CITIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
+          <HomeHubSelector
+            id="su-hub-search"
+            label="Home Hub (location across Nigeria)"
+            value={homeCity}
+            onChange={setHomeCity}
+          />
         </div>
         <div>
           <label htmlFor="su-pw" className="block text-xs font-bold text-[#0C1A3A] mb-1">
-            Password (minimum 6 characters)
+            Password
           </label>
+          <p id="su-pw-rules" className="text-[11px] text-[#4B5B7C] mb-1.5">
+            Minimum 8 characters with uppercase, lowercase, and a number.
+          </p>
           <input
             id="su-pw"
             type="password"
             required
-            minLength={6}
+            minLength={8}
+            pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,}"
+            aria-describedby="su-pw-rules"
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -282,27 +280,36 @@ export function SignUpPage() {
 }
 
 export function VerifyPage() {
-  const { user, pendingOtpHint, verifyCode } = useApp();
+  const { user, verifyCode, resendOtp } = useApp();
   const navigate = useNavigate();
+  const [email, setEmail] = useState(user.email || '');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setSubmitting(true);
     try {
-      await verifyCode(user.email, code);
-      navigate('/onboarding/0');
+      const verifiedAccount = await verifyCode(email || user.email, code);
+      if (!verifiedAccount.onboardingCompleted) {
+        navigate('/onboarding/0');
+      } else {
+        navigate('/home');
+      }
     } catch (err) {
       setError(err.message || 'Verification failed');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <AuthLayout
       title="Verify your email"
-      subtitle={`Enter the 6-digit confirmation code for ${user.email || 'your account'}.`}
-      backTo="/signup"
+      subtitle={`Enter the 6-digit verification code sent to ${email || 'your email'}. Codes expire after 10 minutes.`}
+      backTo="/login"
     >
       {error && (
         <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-semibold text-[#B3261E]">
@@ -311,6 +318,21 @@ export function VerifyPage() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        {!user.email && (
+          <div>
+            <label htmlFor="otp-email" className="block text-xs font-bold text-[#0C1A3A] mb-1">
+              Email address
+            </label>
+            <input
+              id="otp-email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
+            />
+          </div>
+        )}
         <div>
           <label htmlFor="otp-code" className="block text-xs font-bold text-[#0C1A3A] mb-1">
             6-digit verification code
@@ -323,21 +345,33 @@ export function VerifyPage() {
             required
             placeholder="000000"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
             className="w-full text-center tracking-[0.45em] font-extrabold text-xl rounded-xl border border-[#DDE4F0] py-3"
           />
-          {pendingOtpHint && (
-            <p className="text-xs text-[#4B5B7C] mt-2 text-center">
-              Generated code for auth test: <strong className="text-[#014BAA]">{pendingOtpHint}</strong>
-            </p>
-          )}
         </div>
 
         <button
           type="submit"
-          className="w-full py-3 rounded-xl bg-[#014BAA] text-white font-bold text-sm hover:bg-[#0029FF] cursor-pointer"
+          disabled={submitting}
+          className="w-full py-3 rounded-xl bg-[#014BAA] text-white font-bold text-sm hover:bg-[#0029FF] cursor-pointer disabled:opacity-60"
         >
-          Verify & Continue
+          {submitting ? 'Verifying...' : 'Verify & Continue'}
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            setError('');
+            try {
+              await resendOtp(email || user.email);
+            } catch (err) {
+              setError(err.message);
+            }
+          }}
+          className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-[#DDE4F0] text-xs font-bold text-[#014BAA] hover:bg-[#F5F7FB] cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          Resend verification code
         </button>
       </form>
     </AuthLayout>
@@ -345,20 +379,20 @@ export function VerifyPage() {
 }
 
 export function ForgotPasswordPage() {
-  const { showToast } = useApp();
+  const { forgotPassword } = useApp();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
 
   return (
     <AuthLayout
       title="Reset your password"
-      subtitle="Enter the email associated with your registered TravelSense account."
+      subtitle="We will send a 6-digit reset verification code to your registered email."
       backTo="/login"
     >
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          showToast('Proceed to enter a new password');
+          await forgotPassword(email);
           navigate(`/reset?email=${encodeURIComponent(email)}`);
         }}
         className="space-y-4"
@@ -381,7 +415,7 @@ export function ForgotPasswordPage() {
           type="submit"
           className="w-full py-3 rounded-xl bg-[#014BAA] text-white font-bold text-sm hover:bg-[#0029FF] cursor-pointer"
         >
-          Continue to reset
+          Send reset code
         </button>
       </form>
     </AuthLayout>
@@ -393,6 +427,7 @@ export function ResetPasswordPage() {
   const navigate = useNavigate();
   const params = new URLSearchParams(window.location.search);
   const [email, setEmail] = useState(params.get('email') || '');
+  const [code, setCode] = useState('');
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
@@ -405,7 +440,7 @@ export function ResetPasswordPage() {
       return;
     }
     try {
-      await resetPassword(email, pw);
+      await resetPassword(email, code, pw);
       navigate('/login');
     } catch (err) {
       setError(err.message || 'Password reset failed');
@@ -415,7 +450,7 @@ export function ResetPasswordPage() {
   return (
     <AuthLayout
       title="Choose a new password"
-      subtitle="Update the stored password for your account."
+      subtitle="Enter the 6-digit reset code and your new password."
       backTo="/login"
     >
       {error && (
@@ -438,14 +473,31 @@ export function ResetPasswordPage() {
           />
         </div>
         <div>
+          <label htmlFor="rst-code" className="block text-xs font-bold text-[#0C1A3A] mb-1">
+            6-digit reset code
+          </label>
+          <input
+            id="rst-code"
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            required
+            placeholder="000000"
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm font-mono"
+          />
+        </div>
+        <div>
           <label htmlFor="new-pw" className="block text-xs font-bold text-[#0C1A3A] mb-1">
-            New password
+            New password (8+ chars, upper, lower, number)
           </label>
           <input
             id="new-pw"
             type="password"
             required
-            minLength={6}
+            minLength={8}
+            pattern="(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{8,}"
             value={pw}
             onChange={(e) => setPw(e.target.value)}
             className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
@@ -459,7 +511,7 @@ export function ResetPasswordPage() {
             id="confirm-pw"
             type="password"
             required
-            minLength={6}
+            minLength={8}
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             className="w-full rounded-xl border border-[#DDE4F0] px-3.5 py-2.5 text-sm"
@@ -493,12 +545,12 @@ export function LegalPage({ type }) {
         </h1>
         <p className="text-sm text-[#4B5B7C] leading-relaxed">
           {isTerms
-            ? 'TravelSense provides pre-trip corridor advisories, intercity coach comparison, and safety check-in tools across Nigeria. Advisory timings supplement, but do not replace, official Federal Road Safety Corps (FRSC) directives.'
-            : 'We process traveler profile names, emergency contact numbers, and corridor preferences under Nigeria Data Protection Act (NDPA) standards strictly to deliver trip alerts, boarding passes, and SOS notifications.'}
+            ? 'TravelSense provides pre-trip corridor weather briefings, verified bus dispatch bookings, and safety check-in tools across Nigeria.'
+            : 'We process traveler profile details, verified email status, emergency contacts, and bookings strictly under Nigeria Data Protection Act (NDPA) standards.'}
         </p>
         <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 flex items-center gap-3 text-xs text-[#0F7855] font-semibold">
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          Updated for TravelSense 2026 release · Lagos & Federal Highway Network
+          TravelSense 2026
         </div>
       </div>
     </div>

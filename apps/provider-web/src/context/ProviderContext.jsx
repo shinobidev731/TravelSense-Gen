@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 const API_BASE = 'http://localhost:4000';
-const SESSION_KEY = 'ts_provider_session_v2';
+const SESSION_KEY = 'ts_provider_session_v3';
 
 const ProviderContext = createContext(null);
 
 function loadSession() {
   try {
     localStorage.removeItem('ts_provider_app_v1');
+    localStorage.removeItem('ts_provider_session_v2');
     const raw = localStorage.getItem(SESSION_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
@@ -15,14 +16,19 @@ function loadSession() {
   }
 }
 
-async function apiRequest(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+async function apiRequest(path, options = {}, token = '') {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
@@ -51,42 +57,42 @@ export function ProviderProvider({ children }) {
     }
   }, []);
 
-  const sessionProviderId = session?.providerId || '';
+  const sessionToken = session?.token || '';
+  const isVerified = Boolean(operator?.verified);
 
   const syncFromServer = useCallback(
-    async (pid) => {
-      const targetId = pid ?? sessionProviderId;
-      if (!targetId) return;
+    async (explicitToken) => {
+      const tok = explicitToken ?? sessionToken;
+      if (!tok) return;
       try {
-        const data = await apiRequest(
-          `/api/state/provider?providerId=${encodeURIComponent(targetId)}`
-        );
-        if (!data.operator) {
+        const data = await apiRequest('/api/state/provider', {}, tok);
+        if (data.operator) {
+          if (data.operator.status === 'Suspended') {
+            persistSession(null);
+            setOperator(null);
+            showToast('Operator account suspended by Admin', 'error');
+            return;
+          }
+          setOperator(data.operator);
+        }
+        setFleet(data.fleet || []);
+        setSchedules(data.schedules || []);
+        setBookings(data.bookings || []);
+      } catch (err) {
+        if (err.status === 401) {
           persistSession(null);
           setOperator(null);
           setFleet([]);
           setSchedules([]);
           setBookings([]);
-          return;
         }
-        if (data.operator.status === 'Suspended') {
-          persistSession(null);
-          setOperator(null);
-          showToast('Operator account suspended by Admin', 'error');
-          return;
-        }
-        setOperator(data.operator);
-        setFleet(data.fleet || []);
-        setSchedules(data.schedules || []);
-        setBookings(data.bookings || []);
-      } catch {
-        // Keep current view if API temporarily unreachable
       }
     },
-    [sessionProviderId, persistSession, showToast]
+    [sessionToken, persistSession, showToast]
   );
 
   useEffect(() => {
+    if (!sessionToken || !isVerified) return undefined;
     const t = setTimeout(() => {
       syncFromServer();
     }, 0);
@@ -96,32 +102,62 @@ export function ProviderProvider({ children }) {
       clearTimeout(t);
       ev.close();
     };
-  }, [syncFromServer]);
+  }, [sessionToken, isVerified, syncFromServer]);
 
   const registerOperator = async (payload) => {
     const data = await apiRequest('/api/auth/provider/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    const nextSess = { token: data.token, providerId: data.operator.id, operator: data.operator };
+    const nextSess = { token: data.token, operator: data.operator };
     persistSession(nextSess);
     setOperator(data.operator);
-    await syncFromServer(data.operator.id);
-    showToast(`Registered ${data.operator.name} — live on Admin Console`);
+    showToast('Operator created — email verification required');
     return data.operator;
   };
 
-  const login = async (email, password) => {
-    const data = await apiRequest('/api/auth/provider/login', {
+  const verifyCode = async (email, code) => {
+    const data = await apiRequest('/api/auth/verify', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, role: 'provider', code }),
     });
-    const nextSess = { token: data.token, providerId: data.operator.id, operator: data.operator };
+    const nextSess = { token: data.token, operator: data.account };
     persistSession(nextSess);
-    setOperator(data.operator);
-    await syncFromServer(data.operator.id);
-    showToast(`Signed in to ${data.operator.name}`);
-    return data.operator;
+    setOperator(data.account);
+    await syncFromServer(data.token);
+    showToast('Operator account verified');
+    return data.account;
+  };
+
+  const resendOtp = async (email) => {
+    const data = await apiRequest('/api/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, role: 'provider' }),
+    });
+    showToast(data.message || 'Verification code resent');
+    return data;
+  };
+
+  const login = async (email, password) => {
+    try {
+      const data = await apiRequest('/api/auth/provider/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      const nextSess = { token: data.token, operator: data.operator };
+      persistSession(nextSess);
+      setOperator(data.operator);
+      await syncFromServer(data.token);
+      showToast(`Signed in to ${data.operator.name}`);
+      return { operator: data.operator, verificationRequired: false };
+    } catch (err) {
+      if (err.data?.verificationRequired && err.data?.operator) {
+        persistSession({ token: err.data.token, operator: err.data.operator });
+        setOperator(err.data.operator);
+        return { operator: err.data.operator, verificationRequired: true };
+      }
+      throw err;
+    }
   };
 
   const logout = () => {
@@ -133,14 +169,32 @@ export function ProviderProvider({ children }) {
     showToast('Signed out of Provider Console', 'info');
   };
 
+  const forgotPassword = async (email) => {
+    const data = await apiRequest('/api/auth/provider/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    showToast(data.message || 'Password reset code sent');
+    return data;
+  };
+
+  const resetPassword = async (email, code, password) => {
+    await apiRequest('/api/auth/provider/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, password }),
+    });
+    showToast('Operator password updated — sign in with your new credentials');
+  };
+
   const registerVehicle = async (payload) => {
     if (!operator) throw new Error('Not signed in');
-    const data = await apiRequest('/api/fleet', {
-      method: 'POST',
-      body: JSON.stringify({ ...payload, providerId: operator.id }),
-    });
+    const data = await apiRequest(
+      '/api/fleet',
+      { method: 'POST', body: JSON.stringify(payload) },
+      sessionToken
+    );
     setFleet((prev) => [data.vehicle, ...prev]);
-    showToast(`Vehicle ${data.vehicle.plateNumber} added to Fleet & synced to Admin`);
+    showToast(`Vehicle ${data.vehicle.plateNumber} added to Fleet`);
     return data.vehicle;
   };
 
@@ -148,47 +202,52 @@ export function ProviderProvider({ children }) {
     const target = fleet.find((f) => f.id === fleetId);
     if (!target) return;
     const nextStatus = target.status === 'Active' ? 'Maintenance' : 'Active';
-    const data = await apiRequest(`/api/fleet/${fleetId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: nextStatus }),
-    });
+    const data = await apiRequest(
+      `/api/fleet/${fleetId}`,
+      { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) },
+      sessionToken
+    );
     setFleet((prev) => prev.map((f) => (f.id === fleetId ? data.vehicle : f)));
     showToast(`${target.plateNumber} marked ${nextStatus}`);
   };
 
   const dispatchBus = async (payload) => {
     if (!operator) throw new Error('Not signed in');
-    const data = await apiRequest('/api/schedules', {
-      method: 'POST',
-      body: JSON.stringify({ ...payload, providerId: operator.id }),
-    });
+    const data = await apiRequest(
+      '/api/schedules',
+      { method: 'POST', body: JSON.stringify(payload) },
+      sessionToken
+    );
     setSchedules((prev) => [data.schedule, ...prev]);
     showToast(`Dispatched ${data.schedule.plateNumber} (${data.schedule.route})`);
     return data.schedule;
   };
 
   const updateSchedule = async (id, patch) => {
-    const data = await apiRequest(`/api/schedules/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
+    const data = await apiRequest(
+      `/api/schedules/${id}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      sessionToken
+    );
     setSchedules((prev) => prev.map((s) => (s.id === id ? data.schedule : s)));
   };
 
   const boardPassenger = async (bookingId) => {
-    const data = await apiRequest(`/api/bookings/${bookingId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'Boarded' }),
-    });
+    const data = await apiRequest(
+      `/api/bookings/${bookingId}`,
+      { method: 'PATCH', body: JSON.stringify({ status: 'Boarded' }) },
+      sessionToken
+    );
     setBookings((prev) => prev.map((b) => (b.id === bookingId ? data.booking : b)));
     showToast('Passenger verified & boarded');
   };
 
   const refundBooking = async (bookingId) => {
-    const data = await apiRequest(`/api/bookings/${bookingId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: 'Refunded' }),
-    });
+    const data = await apiRequest(
+      `/api/bookings/${bookingId}`,
+      { method: 'PATCH', body: JSON.stringify({ status: 'Refunded' }) },
+      sessionToken
+    );
     setBookings((prev) => prev.map((b) => (b.id === bookingId ? data.booking : b)));
     showToast('Refund processed', 'info');
   };
@@ -201,12 +260,12 @@ export function ProviderProvider({ children }) {
     return [
       {
         id: 'set-live',
-        period: 'Current Active Cycle (Synced Live)',
+        period: 'Active Payout Cycle',
         gross,
         commission,
         net: gross - commission,
         status: 'Accruing',
-        bank: `${operator?.name || 'Operator'} Payout Ledger`,
+        bank: `${operator?.name || 'Operator'} Settlement Ledger`,
       },
     ];
   }, [bookings, operator?.name]);
@@ -217,6 +276,7 @@ export function ProviderProvider({ children }) {
     <ProviderContext.Provider
       value={{
         isAuthenticated,
+        isVerified,
         operator: operator || {
           name: '',
           shortName: '',
@@ -234,6 +294,10 @@ export function ProviderProvider({ children }) {
         toast,
         showToast,
         registerOperator,
+        verifyCode,
+        resendOtp,
+        forgotPassword,
+        resetPassword,
         login,
         logout,
         registerVehicle,

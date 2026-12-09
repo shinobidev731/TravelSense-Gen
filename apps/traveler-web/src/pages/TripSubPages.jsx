@@ -9,13 +9,12 @@ import {
   AlertTriangle,
   CheckSquare,
   Square,
-  Copy,
-  MessageSquare,
   Wallet,
 } from 'lucide-react';
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
-import { NIGERIAN_CITIES, getCorridorProfile } from '../data/mockData';
+import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
+import { useLiveCorridor } from '../hooks/useLiveCorridor';
 import { StatusBadge } from '../components/FreshnessBadge';
 import { Modal } from '../components/Modal';
 
@@ -148,8 +147,10 @@ export function TripWeatherPage() {
   const { id } = useParams();
   const { trips } = useApp();
   const trip = trips.find((t) => t.id === id);
+  const { corridor } = useLiveCorridor(trip?.origin, trip?.destination);
   if (!trip) return null;
-  const corridor = getCorridorProfile(trip.origin, trip.destination);
+
+  const originTemp = corridor.waypoints?.[0]?.weather?.split(' · ')[0] || '—';
 
   return (
     <TravelerShell pageTitle={`Weather · ${trip.title}`}>
@@ -173,8 +174,8 @@ export function TripWeatherPage() {
           <div className="flex items-center gap-4 bg-white/10 rounded-2xl px-5 py-3">
             <CloudSun className="w-8 h-8 text-amber-300" aria-hidden="true" />
             <div>
-              <span className="text-2xl font-extrabold block">29°C</span>
-              <span className="text-xs text-blue-200">Optimal morning departure</span>
+              <span className="text-2xl font-extrabold block">{originTemp}</span>
+              <span className="text-xs text-blue-200">{corridor.waypoints?.[0]?.roadwork || 'Corridor departure forecast'}</span>
             </div>
           </div>
         </div>
@@ -187,10 +188,10 @@ export function TripWeatherPage() {
               <p className="text-sm font-bold text-[#014BAA]">{wp.weather}</p>
               <div className="flex items-center gap-3 text-xs text-[#4B5B7C] pt-1">
                 <span className="inline-flex items-center gap-1">
-                  <Droplets className="w-3.5 h-3.5 text-[#014BAA]" aria-hidden="true" /> 35% rain
+                  <Droplets className="w-3.5 h-3.5 text-[#014BAA]" aria-hidden="true" /> {wp.rainChance ?? 0}% rain
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <Wind className="w-3.5 h-3.5 text-[#0F7855]" aria-hidden="true" /> 14 km/h
+                  <Wind className="w-3.5 h-3.5 text-[#0F7855]" aria-hidden="true" /> {wp.windKmh ?? 0} km/h
                 </span>
               </div>
             </div>
@@ -205,12 +206,12 @@ export function TripSafetyPage() {
   const { id } = useParams();
   const { trips, alerts, addSafetyReport } = useApp();
   const trip = trips.find((t) => t.id === id);
+  const { corridor } = useLiveCorridor(trip?.origin, trip?.destination);
   const [reportOpen, setReportOpen] = useState(false);
   const [issueType, setIssueType] = useState('Roadwork / Lane Closure');
   const [issueDesc, setIssueDesc] = useState('');
 
   if (!trip) return null;
-  const corridor = getCorridorProfile(trip.origin, trip.destination);
 
   const handleReportSubmit = (e) => {
     e.preventDefault();
@@ -503,78 +504,6 @@ export function TripItineraryPage() {
               Add item
             </button>
           </form>
-        </div>
-      </div>
-    </TravelerShell>
-  );
-}
-
-export function TripSharePage() {
-  const { id } = useParams();
-  const { trips, user, showToast } = useApp();
-  const trip = trips.find((t) => t.id === id);
-  if (!trip) return null;
-
-  const shareUrl = `${window.location.origin}/trips/${trip.id}`;
-
-  const copyLink = () => {
-    navigator.clipboard?.writeText(shareUrl);
-    showToast('Live itinerary link copied to clipboard');
-  };
-
-  return (
-    <TravelerShell pageTitle={`Share · ${trip.title}`}>
-      <div className="max-w-xl space-y-6">
-        <Link
-          to={`/trips/${trip.id}`}
-          className="inline-flex items-center gap-1.5 text-sm font-bold text-[#4B5B7C] hover:text-[#0C1A3A]"
-        >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          Back to trip overview
-        </Link>
-
-        <div className="rounded-3xl bg-white border border-[#DDE4F0] p-6 sm:p-8 space-y-5">
-          <h2 className="text-xl font-extrabold text-[#0C1A3A]">Share Live Corridor Status</h2>
-          <p className="text-sm text-[#4B5B7C]">
-            Send your departure timing, coach hub, and arrival window to trusted family or colleagues.
-          </p>
-
-          <div className="p-3 rounded-xl bg-[#F5F7FB] border border-[#DDE4F0] flex items-center justify-between gap-2">
-            <span className="text-xs font-mono text-[#0C1A3A] truncate">{shareUrl}</span>
-            <button
-              type="button"
-              onClick={copyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#014BAA] text-white text-xs font-bold shrink-0 cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              Copy link
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#4B5B7C]">
-              Notify Emergency Contacts Directly
-            </p>
-            {(user.emergencyContacts || []).map((c) => (
-              <div
-                key={c.id}
-                className="flex items-center justify-between p-3.5 rounded-xl border border-[#DDE4F0]"
-              >
-                <div>
-                  <p className="text-sm font-bold text-[#0C1A3A]">{c.name}</p>
-                  <p className="text-xs text-[#4B5B7C]">{c.relation} · {c.phone}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => showToast(`Shared ${trip.title} briefing with ${c.name}`)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#EBF2FF] text-[#014BAA] text-xs font-bold cursor-pointer"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                  Send update
-                </button>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
     </TravelerShell>

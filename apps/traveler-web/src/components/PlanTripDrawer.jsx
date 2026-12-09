@@ -17,7 +17,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { NIGERIAN_CITIES, getCorridorProfile } from '../data/mockData';
+import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
+import { useLiveCorridor } from '../hooks/useLiveCorridor';
 import { CorridorMap } from './CorridorMap';
 import { Modal } from './Modal';
 import { StatusBadge } from './FreshnessBadge';
@@ -115,7 +116,7 @@ function PlanTripDrawerInner({
     mode === 'Private Car' ? 'Itinerary' : 'Payment',
   ];
 
-  const corridor = getCorridorProfile(origin, destination);
+  const { corridor } = useLiveCorridor(origin, destination);
   const chosenRoute =
     corridor.routes.find((r) => r.id === selectedRouteId) || corridor.routes[0];
 
@@ -137,7 +138,7 @@ function PlanTripDrawerInner({
         transport:
           mode === 'Private Car'
             ? 12000
-            : corridor.fareRange.min * travelers,
+            : (corridor.fareRange?.min || 12500) * travelers,
         foodAndStops: 4500 * travelers,
         accommodation: 16000,
         buffer: 3000,
@@ -404,7 +405,6 @@ function PlanTripDrawerInner({
                         <span>{rt.duration}</span>
                         <span>{rt.distance}</span>
                         <span>Delay risk: {rt.delayRisk}</span>
-                        <span>Road: {rt.roadQuality}</span>
                       </div>
                     </button>
                   );
@@ -631,7 +631,7 @@ function PlanTripDrawerInner({
                     No dispatched coaches available right now
                   </p>
                   <p className="text-xs text-[#4B5B7C]">
-                    Save this trip to your workspace now, or dispatch a registered vehicle in the Provider Portal (localhost:5174) to pay immediately.
+                    Save this trip to your workspace now, and pay once an operator dispatches an active coach on this corridor.
                   </p>
                   <button
                     type="button"
@@ -790,12 +790,12 @@ function PlanTripDrawerInner({
                   <span className="font-bold">{rt.distance}</span>
                 </div>
                 <div>
-                  <span className="text-[#4B5B7C] block">Road surface</span>
-                  <span className="font-bold">{rt.roadQuality}</span>
+                  <span className="text-[#4B5B7C] block">Delay risk</span>
+                  <span className="font-bold">{rt.delayRisk}</span>
                 </div>
                 <div>
-                  <span className="text-[#4B5B7C] block">Tolls est.</span>
-                  <span className="font-bold">₦{rt.tollFee.toLocaleString()}</span>
+                  <span className="text-[#4B5B7C] block">Corridor status</span>
+                  <span className="font-bold">{corridor.safetyLevel}</span>
                 </div>
               </div>
             </div>
