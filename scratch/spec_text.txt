@@ -1,0 +1,298 @@
+=== PAGE 1 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 1
+TS
+TRAVELSENSE
+UI/UX Screens Specification
+Version 1.1 | Updated 10 October 2026
+Primary #08139A • Secondary #0029FF
+
+
+=== PAGE 2 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 2
+Document Control
+• Status: Design and engineering handoff baseline
+• App icon: TS monogram only
+• Navigation: Home | Trips | Travel Assistant | Book a Ride | Profile
+• Revision: incorporates the latest brand, navigation, route/transport split, readiness and active-trip requirements.
+Contents
+1. 1. Purpose and design baseline
+2. 2. Global navigation and shared UI
+3. 3. Entry, authentication and onboarding
+4. 4. Home and discovery
+5. 5. Trip planning and route selection
+6. 6. Setup success and Trip Readiness
+7. 7. Upcoming trip, active travel and check-ins
+8. 8. Booking, ticket and support screens
+9. 9. Page grouping and scroll behavior
+10. 10. Accessibility, privacy and data rules
+11. 11. MVP and later versions
+12. 12. Handoff checklist and open decisions
+
+
+=== PAGE 3 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 3
+1. Purpose and design baseline
+Purpose
+Implementation-ready screen and interaction reference for TravelSense. It complements the requirements and user-flow documents;
+it is not a pixel-perfect Figma file.
+Brand
+Primary blue #08139A; secondary blue #0029FF. Use clean light surfaces, readable typography, clear contrast, and restrained
+accents. App icon/logo is the letters “TS” only.
+Product journey
+Plan → Understand → Protect → Optimize → Discover → Book → Move. Mobile-first; responsive web layouts are required for
+provider and admin workflows.
+2. Global navigation and shared UI
+Five-tab navigation
+Home | Trips | Travel Assistant | Book a Ride | Profile. Travel Assistant is the larger raised/curved middle action integrated into the
+tab bar. Keep its icon, silhouette, sizing, and active state consistent across all screens.
+Tab behavior
+Travel Assistant opens trip planning. Book a Ride opens transport discovery in versions where available. A later version may redirect
+this tab to HomeFinder; do not implement that redirect in the initial release without approval.
+Shared components
+App bar/back button, location search, date/time picker, map/list toggle, route and transport cards, weather summary, safety
+badge/source freshness, progress bar, completion checkmark, primary/secondary buttons, dialogs, loading skeletons, empty states,
+inline errors, stale-data labels.
+Screen states
+Every data-driven screen must define loading, populated, empty/no results, error/retry, and stale/unavailable states where relevant.
+Never fabricate weather, safety data, availability, prices, bookings, tickets, or refunds.
+3. Entry, authentication and onboarding
+S01 Splash
+Show the TS monogram on a clean branded background. Route signed-in users to Home and signed-out users to Welcome.
+S02 Welcome
+Short value proposition; Create account and Log in actions.
+S03 Create account
+Full name, email, password, terms/privacy acknowledgement. Offer Google/Apple only if implemented. Do not require phone,
+emergency contacts, or precise location at signup.
+S04 Email verification
+Show verification status, resend option, and clear recovery for invalid/expired codes or links.
+S05 Log in / reset password
+Email and password, password visibility, forgot-password route. Preserve email on failure and show a clear, non-sensitive error.
+S06 Basic onboarding
+Country (default Nigeria), optional travel preferences, optional notification preference. Explain why information is requested.
+S07 Location permission
+Request only at point of need. If denied, allow manual location entry.
+S08 Notifications permission
+Explain reminders and trip/check-in alerts before the OS prompt. Users can continue without enabling notifications.
+
+
+=== PAGE 4 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 4
+4. Home and discovery
+S09 Home
+Greeting, prominent Plan a Trip action, upcoming/active trip card, relevant travel insight, saved trips and shortcuts. First-time state
+directs users to plan their first trip.
+S10 Trips
+Upcoming, active, completed and cancelled trip lists with filters. Each card opens Trip Dashboard; provide an empty state and
+create-trip action.
+S11 Explore
+Destinations and nearby places/services when in scope. Label sponsored content. Do not present unverified safety claims as facts.
+S12 Notifications
+Reminders, weather/route alerts, booking updates and check-in events; each item deep-links to its trip or booking.
+S13 Profile
+Account details, preferences, notification and privacy settings, emergency contacts, help/support, legal pages and account deletion.
+5. Trip planning and route selection
+S14 Trip Planner: locations and time
+Collect starting point, destination, departure date/time and return date/time where relevant. Support manual entry and map selection.
+Validate dates/times and distinct locations.
+S15 Travel mode decision
+Ask: “I’m driving myself” or “I need transport”. These paths must remain separate.
+S16 Route suggestions — self-driving only
+Show a map and three suggested routes where data exists. Each card shows route line, estimated duration/distance, weather, safety
+conditions/source freshness and key notes. Do NOT display a price on these route cards. Only label a route recommended when the
+basis is defensible.
+S17 Route details
+Full map, major cities/stops, time/distance, weather by relevant segment, safety notices with source/time, alternatives, Select route
+and Back. Clearly state when data is unavailable.
+S18 Transport type
+For users needing transport, show separate Air, Vehicle/Ride-hailing and Bus options.
+S19A Air options
+Show airline options, airports, times, supported conditions/baggage information and total cost. Label source and retrieval time.
+Continue to passenger/booking flow only where supported.
+S19B Vehicle / ride-hailing
+Show Uber/Bolt only where available and supported by an approved integration or handoff. Show estimated fare, pickup/drop-off,
+ETA and provider. If direct API booking is unavailable, open the provider app/site or clearly hand off; do not imply booking occurred in
+TravelSense.
+S19C Bus options
+Show nearby relevant parks/terminals, providers, schedules, route, seat availability where supported and prices. Online booking with
+providers such as Peace Mass Transit depends on confirmed commercial/technical access; otherwise provide verified details and an
+external booking handoff.
+S20 Passenger details / seats
+Only when required. Capture necessary passenger information, seat selection if supported, and display cancellation/refund terms
+before payment.
+S21 Payment method
+Show price breakdown and supported methods. Use an approved payment provider; never store raw card details.
+S22 Payment processing
+Prevent duplicate submissions. Show processing/pending accurately. On failure, offer retry or another method and preserve context.
+
+
+=== PAGE 5 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 5
+S23 Booking confirmation
+Show verified booking reference, provider, route, time, payment status and ticket if available. Do not show confirmed until
+provider/payment state is verified.
+
+
+=== PAGE 6 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 6
+6. Setup success and Trip Readiness
+S24 Trip setup success
+A clear success page confirms the trip plan was saved. Show Trip Readiness card, short explanatory subtext, progress bar, Finish
+Up action and Share Trip action.
+S25 Trip Readiness
+Checklist with completion icons and progress. Items: (1) Route safety / transport booking; (2) Weather; (3) Reminder; (4) Trip List; (5)
+Trip Stops. Route/safety is complete by default after a route is selected; transport booking is complete only after confirmed booking.
+Weather is complete once results are loaded and shown, with freshness information.
+S26 Reminder
+Set or adjust reminder date/time and alert type. Save and return to Readiness with completion updated.
+S27 Trip List / packing
+Add, edit, remove, and check/uncheck important items as packed. Progress depends on checked items, not merely creating a list.
+S28 Trip Stops
+Categories: Food, Accommodation, Hotels, Other. Search/select locations, view on map, add notes, reorder/remove stops;
+distinguish user-added from suggested locations.
+S29 Share Trip
+Share link or supported share-sheet choices. Let user choose recipient and what is shared. Explain whether live location/check-ins
+are included; sharing is optional and revocable where supported.
+S30 Finish Up / Trip Dashboard
+Summarize route/transport, dates, weather, safety, reminder, packing list, stops and share status. Let users edit incomplete items.
+Primary action: Done/View trip.
+
+
+=== PAGE 7 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 7
+7. Upcoming trip, active travel and check-ins
+S31 Upcoming trip
+If not started, show “Trip in [time remaining]” and “Start Now”. Do not assume travel began merely because departure time passed.
+S32 Trip in Progress
+Show status title, large consistent location icon, trip progress bar, current/next major city or stop, key trip details, Auto check-in
+control and “Send check-in updates to emergency contacts?” toggle/checkbox.
+S33 Auto check-in settings
+Default concept: check-in at each configured major city, subject to location permission and explicit consent. Explain location use.
+Allow disabling automatic check-ins and switching to manual.
+S34 Check-in confirmation
+Show city/stop, timestamp and delivery status if updates were sent. Allow manual check-in or correction. Never expose
+emergency-contact details publicly.
+S35 Trip alert
+Show affected segment, alert type, source, timestamp and alternatives if available. Use factual, calm language.
+S36 Trip completion
+Allow user to mark trip complete and optionally leave feedback/report an issue. Do not auto-complete solely from unreliable location
+signals.
+
+
+=== PAGE 8 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 8
+8. Booking, ticket and support screens
+S37 Booking details
+Booking status, provider/support route, reference, passenger details, itinerary and cancellation terms.
+S38 Ticket/voucher
+Show provider-issued ticket only when available. If pending, say pending; never fabricate a ticket.
+S39 Cancel booking
+Show policy, refund eligibility and fees before final confirmation.
+S40 Refund status
+Show requested, processing, completed, rejected or provider-action-required with timestamps. Claim completion only after
+verification.
+S41 Rate/report issue
+Optional rating and issue report. Route safety/security concerns to appropriate escalation.
+S42 Emergency contacts
+Add/edit/remove contacts with consent and a clear explanation of when updates are sent.
+S43 Settings
+Profile, preferences, reminders, notifications, privacy, location permissions, accessibility and language if supported.
+S44 Help/support
+FAQs and support form; request trip/booking reference only when relevant.
+S45 Account deletion
+Explain consequences and any legally required retention exceptions; confirm intentionally and re-authenticate where appropriate.
+S46 Error/recovery
+Reusable patterns for network loss, denied location, unavailable route, stale data, provider outage, payment failure/pending, and
+expired session. Preserve inputs and offer retry, edit or safe exit.
+9. Page grouping and scroll behavior
+Trip planner grouping
+Keep start/destination and departure/return together. Then show the driving-vs-transport decision. Keep map and three route cards
+together on the self-driving route screen. Never mix transport prices into car-owner route cards.
+Transport grouping
+Transport type → provider options → passenger/seat details if required → payment → processing → confirmation. Air,
+Vehicle/Ride-hailing and Bus should be separate states/screens.
+Readiness grouping
+Success leads to Trip Readiness. Checklist rows open dedicated Reminder, Trip List and Trip Stops screens as needed. Keep
+progress and Finish Up near the top; Share Trip must be easy to find.
+Active-trip grouping
+Keep trip status, location icon, progress, next stop, auto-check-in and emergency-contact update consent on the main screen. Put
+detailed route/alert history in scrollable sections or subpages.
+Mobile scroll
+Use one primary vertical scroll. Sticky actions must not cover content. Avoid nested scroll containers. On long screens, group content
+with clear headings and preserve map/list controls.
+
+
+=== PAGE 9 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 9
+10. Accessibility, privacy and data rules
+Consistency
+Use #08139A for primary brand/navigation emphasis and #0029FF for secondary emphasis. Keep the center Travel Assistant action
+consistent. App icon is TS only.
+Accessibility
+Accessible icon labels, sufficient contrast, scalable text, suitable touch targets, visible focus, screen-reader announcements for
+progress/status and errors associated with their fields.
+Data integrity
+Show weather/safety source and freshness. Never fabricate routes, conditions, prices, inventory, bookings, tickets or refunds.
+Location and sharing
+Ask permission at point of need. Trip sharing and emergency-contact updates require explicit consent. Offer manual alternatives
+when location permission is denied.
+Motion
+Keep transitions short and purposeful; never delay task completion or obscure status changes.
+11. MVP and later versions
+MVP
+TS icon; five-tab navigation; auth/basic onboarding; Home and Trips; Travel Assistant planner; manual start/destination and dates;
+self-driving route options where supported; weather/safety summaries; Readiness, reminders, packing list, stops, sharing;
+upcoming/active status; consent-based check-ins and notifications.
+Later versions
+Direct air booking, ride-hailing API booking, online bus inventory/booking, payment processing, ticketing, provider dashboards, richer
+Explore, transport marketplace, and Book a Ride → HomeFinder redirect. Each depends on provider access, legal/commercial
+approval, data quality and operational readiness.
+Release gate
+Critical flows must pass success, loading, empty, error and recovery tests. No booking/payment/ticket/safety/check-in state is
+complete unless confirmed by its underlying system.
+12. Handoff checklist and open decisions
+Designer handoff
+Create component variants for default/active/disabled/loading/error; separate route cards for self-driving and transport; separate Air,
+Vehicle/Ride-hailing and Bus screens; specify raised center tab; document scroll and sticky-action behavior.
+Engineering dependencies
+Confirm maps/routing, weather, safety-data, notifications, authentication, payment and transport-provider integrations. Use adapters
+and clear external handoffs where direct API access is unavailable.
+Decisions to validate
+Supported payment methods and providers; launch cities; definition of major city for check-in; automatic vs user-confirmed check-in
+default; provider cancellation/refund rules; data retention and location-sharing defaults.
+Acceptance criteria
+Self-driving routes show no price; transport branches show provider prices only when supported; setup success leads to Readiness;
+progress reflects actual completion; upcoming and active states differ; sharing requires consent; all failures offer recovery.
+Appendix A — Primary end-to-end flow
+1. Launch → Welcome → Sign up / Log in → Basic onboarding → Home
+2. Home → Travel Assistant → Start + destination + departure/return
+3. Driving myself → Map + three route suggestions (no price) → Select route
+4. OR Need transport → Air / Vehicle / Bus → Options and provider price → Passenger details if needed → Payment → Verified
+confirmation
+5. Setup success → Trip Readiness → Reminder + Trip List + Trip Stops → Optional Share Trip → Finish Up
+
+
+=== PAGE 10 ===
+TRAVELSENSE • UI/UX SCREENS SPECIFICATION
+TravelSense • v1.1 • 10
+6. Upcoming: Trip in [time remaining] / Start Now → Trip in Progress → Major-city check-ins/alerts → Complete trip → Optional
+review
+Appendix B — Non-negotiable UI rules
+• Self-driving route cards must not display price.
+• Air, Vehicle/Ride-hailing and Bus are separate transport branches.
+• Do not claim direct booking/API capability until provider access is confirmed.
+• Weather and safety data show source/freshness and unavailable states.
+• Readiness progress reflects actual completion.
+• Auto check-ins and emergency-contact updates require clear consent.
+• Travel Assistant center tab stays consistent across screens.
+• App icon is TS only.
+
+

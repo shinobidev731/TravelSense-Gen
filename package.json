@@ -1,0 +1,20 @@
+{
+  "name": "travelsense-monorepo",
+  "private": true,
+  "description": "TravelSense multi-codebase web platform (Traveler, Provider, Admin + Shared Sync API)",
+  "scripts": {
+    "install:traveler": "npm --prefix apps/traveler-web install",
+    "install:provider": "npm --prefix apps/provider-web install",
+    "install:admin": "npm --prefix apps/admin-web install",
+    "install:all": "npm run install:traveler && npm run install:provider && npm run install:admin",
+    "dev:api": "npm --prefix services/api run dev",
+    "dev:traveler": "npm --prefix apps/traveler-web run dev",
+    "dev:provider": "npm --prefix apps/provider-web run dev",
+    "dev:admin": "npm --prefix apps/admin-web run dev",
+    "build:traveler": "npm --prefix apps/traveler-web run build",
+    "build:provider": "npm --prefix apps/provider-web run build",
+    "build:admin": "npm --prefix apps/admin-web run build",
+    "build:all": "npm run build:traveler && npm run build:provider && npm run build:admin",
+    "lint:all": "npm --prefix apps/traveler-web run lint && npm --prefix apps/provider-web run lint && npm --prefix apps/admin-web run lint"
+  }
+}

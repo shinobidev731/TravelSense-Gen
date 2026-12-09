@@ -1,0 +1,32 @@
+export const NIGERIAN_STATES = [
+  'Lagos',
+  'FCT Abuja',
+  'Ogun',
+  'Oyo',
+  'Ondo',
+  'Edo',
+  'Rivers',
+  'Imo',
+  'Enugu',
+  'Cross River',
+  'Bauchi',
+  'Kaduna',
+  'Kano',
+  'Delta',
+  'Anambra',
+];
+
+export const NIGERIAN_CITIES = [
+  'Lagos',
+  'Ibadan',
+  'Abeokuta',
+  'Akure',
+  'Abuja',
+  'Benin City',
+  'Owerri',
+  'Port Harcourt',
+  'Enugu',
+  'Calabar',
+  'Bauchi',
+  'Kaduna',
+];

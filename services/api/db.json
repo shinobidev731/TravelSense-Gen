@@ -1,0 +1,224 @@
+{
+  "travelers": [
+    {
+      "id": "usr-1796678505507",
+      "name": "Ikeoluwa Makinwa",
+      "firstName": "Ikeoluwa",
+      "initials": "IM",
+      "email": "ikeoluwamakinwa73@gmail.com",
+      "phone": "ikeoluwamakinwa73@gmail.com",
+      "homeCity": "Lagos",
+      "role": "Traveler",
+      "status": "Active",
+      "verified": true,
+      "verificationCode": "574709",
+      "onboardingCompleted": true,
+      "memberSince": "Dec 2026",
+      "createdAt": "2026-12-07T21:21:45.510Z",
+      "passwordHash": "52ceeac4010b30e167fe681e4266d0d9:c3907f355872cc5509364af00171cb187f9cae0dae7876d347c259b49a2a108fd0b1683e650280f6a80c71157724b4b460130b20ea0580bdaf45a00eeda0c253",
+      "emergencyContacts": [],
+      "preferences": {
+        "seatPreference": "Window",
+        "departureWindow": "Early Morning (06:00 - 08:30)",
+        "alertSensitivity": "All corridor advisories",
+        "defaultOrigin": "Lagos",
+        "budgetTier": "Standard Comfort"
+      },
+      "notificationSettings": {
+        "tripReminders": true,
+        "weatherShifts": true,
+        "roadHazards": true,
+        "eveningChecklist": true,
+        "bookingUpdates": true,
+        "smsFallback": false
+      },
+      "paymentMethods": []
+    }
+  ],
+  "providers": [
+    {
+      "id": "op-1796678661186",
+      "name": "ELIP Technologies",
+      "shortName": "ELIP Technologies",
+      "code": "ET",
+      "initials": "ET",
+      "managerName": "Tomiwa Edwards",
+      "email": "ikeoluwamakinwa73@gmail.com",
+      "phone": "+2348106582764",
+      "hub": "Oloko garage",
+      "state": "Ondo",
+      "status": "Active",
+      "tier": "Verified Operator",
+      "createdAt": "2026-12-07T21:24:21.186Z",
+      "passwordHash": "f38f68d3baae1c28ce24613c6798a5e4:10ca8912bb8efa76e353adc12f8797f6df43d1789008373fcbe82ccf1d91cb471fde38ee201ca9e438af903326c7b6dddf501d5d17fe50490cbed1936f7db6ce"
+    }
+  ],
+  "admins": [],
+  "fleet": [
+    {
+      "id": "flt-1796678682924",
+      "providerId": "op-1796678661186",
+      "providerName": "ELIP Technologies",
+      "plateNumber": "AKR-106SA",
+      "brandName": "Toyota hiace",
+      "terminal": "Oloko garage",
+      "state": "Ondo",
+      "driverName": "Sodiq Pelemo",
+      "driverPhone": "08132534762",
+      "totalSeats": 14,
+      "status": "Active",
+      "image": "/images/fleet/executive-coach.jpg",
+      "createdAt": "2026-12-07T21:24:42.924Z"
+    }
+  ],
+  "schedules": [
+    {
+      "id": "sch-1796678695964",
+      "providerId": "op-1796678661186",
+      "operatorName": "ELIP Technologies",
+      "operatorCode": "ET",
+      "fleetId": "flt-1796678682924",
+      "plateNumber": "AKR-106SA",
+      "brandName": "Toyota hiace",
+      "terminal": "Oloko garage",
+      "state": "Ondo",
+      "driverName": "Sodiq Pelemo",
+      "driverPhone": "08132534762",
+      "origin": "Lagos",
+      "destination": "Ibadan",
+      "route": "Lagos (Oloko garage) → Ibadan",
+      "date": "2026-06-15",
+      "departureTime": "07:00 AM",
+      "fare": 8000,
+      "totalSeats": 14,
+      "bookedSeats": 2,
+      "occupiedSeats": [
+        "2B",
+        "6B"
+      ],
+      "terminalBay": "Bay 1",
+      "status": "Boarding",
+      "createdAt": "2026-12-07T21:24:55.964Z"
+    }
+  ],
+  "trips": [
+    {
+      "userId": "usr-1796678505507",
+      "travelerName": "Ikeoluwa Makinwa",
+      "travelerEmail": "ikeoluwamakinwa73@gmail.com",
+      "title": "Lagos to Ibadan",
+      "origin": "Lagos",
+      "destination": "Ibadan",
+      "date": "2026-06-12",
+      "endDate": "2026-06-14",
+      "departureTime": "07:00 AM",
+      "mode": "Private Car",
+      "routeId": "rt-main",
+      "routeName": "Lagos–Ibadan Expressway (A5)",
+      "travelers": 1,
+      "status": "Planned",
+      "readiness": 95,
+      "eveningReminder": true,
+      "weatherSummary": "29°C · Light cloud cover, passing drizzle near Shagamu",
+      "safetyLevel": "Caution",
+      "budget": {
+        "limit": 40000,
+        "transport": 12000,
+        "foodAndStops": 4500,
+        "accommodation": 16000,
+        "buffer": 3000
+      },
+      "checklist": [
+        {
+          "id": "car-1",
+          "label": "Fuel top-up, tyre pressure & spare kit check",
+          "done": false
+        },
+        {
+          "id": "car-2",
+          "label": "Midway rest & refreshment stop at corridor plaza",
+          "done": false
+        },
+        {
+          "id": "car-3",
+          "label": "Share live departure link with emergency contact",
+          "done": false
+        }
+      ],
+      "bookingId": "bk-1796746244019",
+      "liveProgress": 0,
+      "checkIns": [],
+      "notes": "",
+      "id": "trip-1796678572809",
+      "createdAt": "2026-12-07T21:22:52.809Z"
+    }
+  ],
+  "bookings": [
+    {
+      "id": "bk-1796746244019",
+      "userId": "usr-1796678505507",
+      "tripId": "trip-1796678572809",
+      "scheduleId": "sch-1796678695964",
+      "providerId": "op-1796678661186",
+      "operatorName": "ELIP Technologies",
+      "plateNumber": "AKR-106SA",
+      "driverName": "Sodiq Pelemo",
+      "driverPhone": "08132534762",
+      "route": "Lagos (Oloko garage) → Ibadan",
+      "terminal": "Oloko garage, Ondo",
+      "departureTime": "07:00 AM",
+      "date": "2026-06-15",
+      "seat": "6B",
+      "passengerName": "Ikeoluwa Makinwa",
+      "passengerPhone": "ikeoluwamakinwa73@gmail.com",
+      "fare": 8000,
+      "serviceFee": 350,
+      "total": 8350,
+      "paymentMethod": "Bank Transfer",
+      "paymentSummary": "Providus Bank PLC · Acct 9920148372 · Ref TS-TRF-835091",
+      "payerName": "Ikeoluwa Makinwa",
+      "receiptNumber": "RCP-244019",
+      "paidAt": "2026-12-08T16:10:44.019Z",
+      "status": "Confirmed",
+      "ticketCode": "TS-62187",
+      "createdAt": "2026-12-08"
+    },
+    {
+      "id": "bk-1796678803277",
+      "userId": "usr-1796678505507",
+      "tripId": "trip-1796678611842",
+      "scheduleId": "sch-1796678695964",
+      "providerId": "op-1796678661186",
+      "operatorName": "ELIP Technologies",
+      "plateNumber": "AKR-106SA",
+      "driverName": "Sodiq Pelemo",
+      "driverPhone": "08132534762",
+      "route": "Lagos (Oloko garage) → Ibadan",
+      "terminal": "Oloko garage, Ondo",
+      "departureTime": "07:00 AM",
+      "date": "2026-06-15",
+      "seat": "2B",
+      "passengerName": "Ikeoluwa Makinwa",
+      "passengerPhone": "ikeoluwamakinwa73@gmail.com",
+      "fare": 8000,
+      "serviceFee": 350,
+      "total": 8350,
+      "paymentMethod": "Card",
+      "paymentSummary": "Card •••• 5762",
+      "payerName": "Ikeoluwa Makinwa",
+      "receiptNumber": "RCP-803277",
+      "paidAt": "2026-12-07T21:26:43.277Z",
+      "status": "Boarded",
+      "ticketCode": "TS-80289",
+      "createdAt": "2026-12-07"
+    }
+  ],
+  "alerts": [],
+  "content": [],
+  "flags": {
+    "liveWeatherTelemetry": true,
+    "communityHazardReports": true,
+    "instantTicketQR": true,
+    "smsEmergencyFallback": false
+  }
+}
