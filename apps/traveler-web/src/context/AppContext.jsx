@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { API_BASE } from '../config/api';
 
-const API_BASE = 'http://localhost:4000';
 const SESSION_KEY = 'ts_traveler_session_v3';
 
 const AppContext = createContext(null);

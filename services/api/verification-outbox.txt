@@ -3,3 +3,5 @@
 [2026-12-09T12:19:48.969Z] [Verify Account] Role=traveler To=ikeoluwamakinwa73@gmail.com Name=Ikeoluwa Makinwa OTP=731750
 
 [2026-12-09T13:30:52.744Z] [Verify Account] Role=traveler To=thehonouredone9977@gmail.com Name=Ikeoluwa Makinwa OTP=185015
+[2026-12-09T16:05:14.364Z] [Verify Account] Role=traveler To=ayanfeoluwaeli28@gmail.com Name=Ikeoluwa Makinwa OTP=133879
+[2026-12-09T16:06:05.792Z] [Resend OTP] Role=traveler To=ayanfeoluwaeli28@gmail.com Name=Ikeoluwa Makinwa OTP=413087

@@ -5,10 +5,14 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, 'db.json');
-const OUTBOX_PATH = path.join(__dirname, 'verification-outbox.txt');
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'db.json');
+const OUTBOX_PATH = process.env.OUTBOX_PATH || path.join(DATA_DIR, 'verification-outbox.txt');
 const ENV_PATH = path.join(__dirname, '.env');
 const PORT = Number(process.env.PORT || 4000);
+
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(path.dirname(OUTBOX_PATH), { recursive: true });
 
 function getMailConfig() {
   const fileVars = {};

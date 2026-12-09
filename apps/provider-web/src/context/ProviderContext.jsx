@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-const API_BASE = 'http://localhost:4000';
+const API_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:4000').replace(/\/+$/, '');
 const SESSION_KEY = 'ts_provider_session_v3';
 
 const ProviderContext = createContext(null);

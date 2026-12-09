@@ -19,8 +19,7 @@ import {
 import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
 import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
-
-const API_BASE = 'http://localhost:4000';
+import { API_BASE } from '../config/api';
 
 const CATEGORIES = [
   { id: 'All', label: 'All Places', icon: Compass },

@@ -1,6 +1,46 @@
 {
   "travelers": [
     {
+      "id": "usr-1796832314013",
+      "name": "Ikeoluwa Makinwa",
+      "firstName": "Ikeoluwa",
+      "initials": "IM",
+      "email": "ayanfeoluwaeli28@gmail.com",
+      "phone": "+2348106582764",
+      "homeCity": "Akure",
+      "role": "Traveler",
+      "status": "Active",
+      "verified": true,
+      "onboardingCompleted": true,
+      "memberSince": "Dec 2026",
+      "createdAt": "2026-12-09T16:05:14.164Z",
+      "passwordHash": "ab56b1b5e394e081f6d9858ff73c3f61:131d40207bca44b09e901fafb091483bb364bc0d0498d6bdfc28d8ec6bc7ccb5db63c7f4ab2686ce1bece9eb0dbf9b7484fb848503fba3c79c9e1037b6493047",
+      "verificationCodeHash": null,
+      "verificationCodeExpiresAt": 1796832965780,
+      "otpAttempts": 0,
+      "lastOtpSentAt": 1796832365780,
+      "failedLoginCount": 0,
+      "lockUntil": 0,
+      "emergencyContacts": [],
+      "savedPlaces": [],
+      "preferences": {
+        "seatPreference": "Window",
+        "departureWindow": "Early Morning (06:00 - 08:30)",
+        "alertSensitivity": "All corridor advisories",
+        "defaultOrigin": "Akure",
+        "budgetTier": "Standard Comfort"
+      },
+      "notificationSettings": {
+        "tripReminders": true,
+        "weatherShifts": true,
+        "roadHazards": true,
+        "eveningChecklist": true,
+        "bookingUpdates": true,
+        "smsFallback": false
+      },
+      "paymentMethods": []
+    },
+    {
       "id": "usr-1796823052417",
       "name": "Ikeoluwa Makinwa",
       "firstName": "Ikeoluwa",

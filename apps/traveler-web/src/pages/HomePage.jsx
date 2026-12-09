@@ -15,8 +15,7 @@ import { TravelerShell } from '../components/TravelerShell';
 import { useApp } from '../context/AppContext';
 import { NIGERIAN_CITIES } from '../data/nigeriaLocations';
 import { StatusBadge } from '../components/FreshnessBadge';
-
-const API_BASE = 'http://localhost:4000';
+import { API_BASE } from '../config/api';
 
 export function HomePage() {
   const {
